@@ -284,3 +284,21 @@ async fn sync_scope_binds_and_restores_current_scope() {
     assert_eq!(seen.as_deref(), Some("call-sync"));
     assert!(DiagnosticScope::current().is_none());
 }
+
+#[test]
+fn for_operation_rebases_counters_without_mutating_outer_scope() {
+    let obs: Arc<dyn FetchObserver> = Arc::new(NoopObserver);
+    let outer = DiagnosticScope::new("host-id", vec![obs]);
+
+    let op1 = outer.for_operation("language-model", DiagnosticModel::new("p", "m1"));
+    let op1_a1 = op1.next_attempt();
+    assert_eq!(op1_a1.model_call(), ModelCallAttempt { seq: 0, attempt: 1 });
+    assert_eq!(op1_a1.next_exchange_meta().exchange_id(), "0.1.1");
+
+    let op2 = outer.for_operation("language-model", DiagnosticModel::new("p", "m2"));
+    let op2_a1 = op2.next_attempt();
+    assert_eq!(op2_a1.call_id(), "host-id");
+    assert_eq!(op2_a1.observers().len(), 1);
+    assert_eq!(op2_a1.model_call(), ModelCallAttempt { seq: 0, attempt: 1 });
+    assert_eq!(op2_a1.next_exchange_meta().exchange_id(), "0.1.1");
+}

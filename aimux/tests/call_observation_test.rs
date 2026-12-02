@@ -1925,6 +1925,85 @@ async fn stream_transcribe_lifecycle_break_on_finish_open_body_and_raw_scope() {
     assert!(raw_events.lock().unwrap().iter().any(
         |e| matches!(e, ObsEvent::ExchangeFinished { call_id, .. } if call_id == "stt-raw-id")
     ));
+
+    // 6. Nested Core call invoked during stream_transcribe polling outside original CallScope inherits CallObserver with parent_call_id and target_ref = None.
+    struct NestedCallingSttModel {
+        inner_lm: Arc<MockLanguageModel>,
+    }
+    #[async_trait]
+    impl TranscriptionModel for NestedCallingSttModel {
+        fn provider(&self) -> &str {
+            "mock.stt"
+        }
+        fn model_id(&self) -> &str {
+            "stt-nested"
+        }
+        async fn do_generate(
+            &self,
+            _: &TranscriptionCallOptions,
+        ) -> Result<TranscriptionResult, AiMuxError> {
+            unreachable!()
+        }
+        fn do_stream(
+            &self,
+            _: TranscriptionStreamOptions,
+        ) -> Option<BoxFuture<'_, Result<TranscriptionStreamResult, AiMuxError>>> {
+            let lm = self.inner_lm.clone();
+            Some(Box::pin(async move {
+                Ok(TranscriptionStreamResult {
+                    stream: Box::pin(async_stream::stream! {
+                        let _ = generate_text(lm.as_ref(), "postprocess", GenerateTextOptions::default()).await;
+                        yield Ok(TranscriptionStreamPart::Finish {
+                            text: "nested".into(),
+                            segments: Vec::new(),
+                            language: None,
+                            duration_in_seconds: None,
+                            provider_metadata: None,
+                        });
+                    }),
+                    request: None,
+                    response: None,
+                })
+            }))
+        }
+    }
+    let obs = RecordingCallObserver::new();
+    let stt_nested = NestedCallingSttModel {
+        inner_lm: Arc::new(MockLanguageModel::simple("mock.lm", "m-post")),
+    };
+    let mut res = CallScope::new(vec![obs.clone() as Arc<dyn CallObserver>])
+        .with_target_ref(CallTargetRef {
+            namespace: "deepgram".into(),
+            key: "default".into(),
+            method: "stt".into(),
+            model_id: "nova".into(),
+        })
+        .scope(stream_transcribe(&stt_nested, stt_stream_options()))
+        .await
+        .unwrap();
+    // Poll outside CallScope to verify ObservedStream carries inner_call_scope.
+    while res.stream.next().await.is_some() {}
+    let starts: Vec<_> = obs
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            ObsEvent::CallStarted {
+                call_id,
+                parent_call_id,
+                target_ref,
+                ..
+            } => Some((call_id, parent_call_id, target_ref)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        starts.len(),
+        2,
+        "nested call during stream_transcribe poll must be observed"
+    );
+    assert!(starts[0].2.is_some());
+    assert_eq!(starts[1].1.as_deref(), Some(starts[0].0.as_str()));
+    assert_eq!(starts[1].2, None);
 }
 
 #[tokio::test]
@@ -1990,6 +2069,32 @@ async fn six_scenario_dual_task_local_matrix_and_four_quadrant_decoupling() {
     assert!(raw_events.lock().unwrap().iter().any(
         |e| matches!(e, ObsEvent::ExchangeStarted { call_id, .. } if call_id == "host-fixed-id")
     ));
+    let serial_model_calls: Vec<ModelCallAttempt> = obs_a
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            ObsEvent::ModelCall { model_call, .. } => Some(model_call),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        serial_model_calls,
+        vec![
+            ModelCallAttempt { seq: 0, attempt: 1 },
+            ModelCallAttempt { seq: 0, attempt: 1 },
+        ],
+        "serial operations sharing an outer DiagnosticScope must rebase counters and not emit phantom (0, 2)"
+    );
+    let serial_ex_ids: Vec<String> = raw_events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            ObsEvent::ExchangeStarted { exchange_id, .. } => Some(exchange_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(serial_ex_ids, vec!["0.1.1".to_owned(), "0.1.1".to_owned()]);
 
     // Four-quadrant: CallScope::new([]) (empty, NOT Silenced) inside DiagnosticScope([raw]) keeps [raw] working
     // across op == None, op == Some (nested), and stream_text!
@@ -2316,7 +2421,7 @@ async fn concurrent_tokio_join_calls_are_isolated() {
 #[parallel]
 async fn prepare_retry_auxiliary_composite_preabort_and_generate_video_exchange_ids_are_collision_free()
  {
-    // 1. generate_text: Prepare (2 hops) + Attempt 1 (retryable fail) + Attempt 2 (ok) + Auxiliary resolve_file -> 0.1.1, 0.1.2, 0.1.3, 0.2.1, 0.1.4.
+    // 1. generate_text: Prepare (2 hops) + Attempt 1 (retryable fail) + Attempt 2 (ok) -> 0.1.1, 0.1.2, 0.1.3, 0.2.1.
     let obs = RecordingCallObserver::new();
     let lm = MockLanguageModel {
         provider: "mock.lm",

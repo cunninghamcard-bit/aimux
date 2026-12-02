@@ -9,68 +9,8 @@ use std::task::{Context, Poll};
 
 use futures::Stream;
 
+pub use crate::exchange_meta::{DiagnosticModel, ExchangeMeta, ExchangePhase, ModelCallAttempt};
 use crate::fetch_observer::FetchObserver;
-
-/// Identifies one logical model-call attempt within an operation (`(seq, attempt)`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ModelCallAttempt {
-    /// Logical model call sequence (`0` for root; `1, 2, ...` for composite or batch/poll steps).
-    pub seq: u64,
-    /// 1-based retry attempt within `seq`.
-    pub attempt: u32,
-}
-
-/// Phase of an HTTP exchange relative to the enclosing operation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum ExchangePhase {
-    Prepare,
-    #[default]
-    Model,
-    Auxiliary,
-}
-
-/// Provider/model identity visible to transport observers (RFC-0048 §3).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct DiagnosticModel {
-    pub provider: Arc<str>,
-    pub model_id: Arc<str>,
-}
-
-impl DiagnosticModel {
-    #[must_use]
-    pub fn new(provider: impl Into<Arc<str>>, model_id: impl Into<Arc<str>>) -> Self {
-        Self {
-            provider: provider.into(),
-            model_id: model_id.into(),
-        }
-    }
-}
-
-/// Immutable correlation snapshot captured at leaf HTTP exchange start.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExchangeMeta {
-    pub call_id: Arc<str>,
-    pub parent_call_id: Option<Arc<str>>,
-    pub operation: Option<Arc<str>>,
-    pub phase: ExchangePhase,
-    pub model_call: ModelCallAttempt,
-    pub parent: Option<ModelCallAttempt>,
-    pub step_label: Option<Arc<str>>,
-    pub model: Option<DiagnosticModel>,
-    /// 1-based exchange index within `model_call`.
-    pub exchange_index: u32,
-}
-
-impl ExchangeMeta {
-    /// Formats `"<seq>.<attempt>.<exchange_index>"` (RFC-0048 §3 `exchangeId`).
-    #[must_use]
-    pub fn exchange_id(&self) -> String {
-        format!(
-            "{}.{}.{}",
-            self.model_call.seq, self.model_call.attempt, self.exchange_index
-        )
-    }
-}
 
 fn empty_observers() -> Arc<[Arc<dyn FetchObserver>]> {
     static EMPTY: OnceLock<Arc<[Arc<dyn FetchObserver>]>> = OnceLock::new();
@@ -136,6 +76,34 @@ pub struct DiagnosticScope {
 }
 
 impl DiagnosticScope {
+    fn with_fresh_counters(
+        call_id: Arc<str>,
+        parent_call_id: Option<Arc<str>>,
+        operation: Option<Arc<str>>,
+        model: Option<DiagnosticModel>,
+        inherited_observer_count: usize,
+        observers: Arc<[Arc<dyn FetchObserver>]>,
+        close_guard: Option<Arc<ScopeCloseGuard>>,
+    ) -> Self {
+        Self {
+            call_id,
+            parent_call_id,
+            operation,
+            phase: ExchangePhase::Model,
+            seq: 0,
+            attempt: 1,
+            parent: None,
+            step_label: None,
+            model,
+            seq_allocator: Arc::new(AtomicU64::new(0)),
+            attempt_allocator: Arc::new(AtomicU32::new(0)),
+            exchange_index: Arc::new(AtomicU32::new(0)),
+            inherited_observer_count,
+            observers,
+            close_guard,
+        }
+    }
+
     /// Creates a root scope (`seq = 0`, `attempt = 1`) with host-attached `observers`.
     #[must_use]
     pub fn new(
@@ -143,24 +111,8 @@ impl DiagnosticScope {
         observers: impl Into<Arc<[Arc<dyn FetchObserver>]>>,
     ) -> Self {
         let observers = dedup_observers(observers.into());
-        let inherited_observer_count = observers.len();
-        Self {
-            call_id: call_id.into(),
-            parent_call_id: None,
-            operation: None,
-            phase: ExchangePhase::Model,
-            seq: 0,
-            attempt: 1,
-            parent: None,
-            step_label: None,
-            model: None,
-            seq_allocator: Arc::new(AtomicU64::new(0)),
-            attempt_allocator: Arc::new(AtomicU32::new(0)),
-            exchange_index: Arc::new(AtomicU32::new(0)),
-            inherited_observer_count,
-            observers,
-            close_guard: None,
-        }
+        let inherited = observers.len();
+        Self::with_fresh_counters(call_id.into(), None, None, None, inherited, observers, None)
     }
 
     /// Creates a root scope with no attached observers.
@@ -203,7 +155,8 @@ impl DiagnosticScope {
 
     /// Returns a scope with `observer` in the inherited prefix (`[..inherited_observer_count]`),
     /// deduplicated by thin data pointer. If `observer` is already present in the operation-scoped
-    /// suffix, it is promoted into the inherited prefix without duplication.
+    /// suffix, it is relocated to the end of the inherited prefix without duplication (which moves
+    /// its callback order ahead of remaining operation-scoped observers).
     #[must_use]
     pub fn with_additional_observer(mut self, observer: Arc<dyn FetchObserver>) -> Self {
         let prefix = self.inherited_observer_count;
@@ -285,6 +238,23 @@ impl DiagnosticScope {
         }
     }
 
+    /// Derives a fresh operation frame keeping `call_id`, `parent_call_id`, `observers`,
+    /// `inherited_observer_count`, and `close_guard`, while resetting `seq`, `attempt`,
+    /// `parent`, `step_label`, `phase`, and all atomic counters so serial operations sharing an
+    /// outer scope do not inherit earlier attempt or exchange counts.
+    #[must_use]
+    pub fn for_operation(&self, operation: impl Into<Arc<str>>, model: DiagnosticModel) -> Self {
+        Self::with_fresh_counters(
+            Arc::clone(&self.call_id),
+            self.parent_call_id.clone(),
+            Some(operation.into()),
+            Some(model),
+            self.inherited_observer_count,
+            Arc::clone(&self.observers),
+            self.close_guard.clone(),
+        )
+    }
+
     /// Derives a nested operation scope (`parent_call_id = Some(self.call_id)`), inheriting only
     /// `observers[..inherited_observer_count]` and clearing `close_guard`.
     #[must_use]
@@ -297,23 +267,15 @@ impl DiagnosticScope {
         } else {
             Arc::from(&self.observers[..inherited])
         };
-        Self {
-            call_id: call_id.into(),
-            parent_call_id: Some(Arc::clone(&self.call_id)),
-            operation: None,
-            phase: ExchangePhase::Model,
-            seq: 0,
-            attempt: 1,
-            parent: None,
-            step_label: None,
-            model: None,
-            seq_allocator: Arc::new(AtomicU64::new(0)),
-            attempt_allocator: Arc::new(AtomicU32::new(0)),
-            exchange_index: Arc::new(AtomicU32::new(0)),
-            inherited_observer_count: inherited,
+        Self::with_fresh_counters(
+            call_id.into(),
+            Some(Arc::clone(&self.call_id)),
+            None,
+            None,
+            inherited,
             observers,
-            close_guard: None,
-        }
+            None,
+        )
     }
 
     /// Derives a child scope for a composite step or batch/poll phase, sharing `close_guard`.

@@ -160,11 +160,18 @@ pub(super) fn with_current_call_observers(f: impl FnOnce(&[Arc<dyn CallObserver>
     });
 }
 
+pub(super) fn sync_call_scope<R>(scope: Option<CallScope>, f: impl FnOnce() -> R) -> R {
+    match scope {
+        Some(scope) => CURRENT_CALL_SCOPE.sync_scope(Some(scope), f),
+        None => f(),
+    }
+}
+
 pin_project! {
     struct MaybeClearDiag<F> {
-        clear: bool,
         #[pin]
         future: F,
+        clear: bool,
     }
 }
 
@@ -183,9 +190,9 @@ impl<F: Future> Future for MaybeClearDiag<F> {
 
 pin_project! {
     struct MaybeScopeCall<F> {
-        scope: Option<CallScope>,
         #[pin]
         future: F,
+        scope: Option<CallScope>,
     }
 }
 

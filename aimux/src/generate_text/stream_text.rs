@@ -481,7 +481,7 @@ async fn stream_in_operation(
             stream
         };
     let stream = if active.is_active() {
-        Box::pin(ObservedStream::new(stream, active.into_guard(), false))
+        Box::pin(ObservedStream::new(stream, active.into_guard(), None))
             as Pin<Box<dyn Stream<Item = Result<TextStreamPart, AiMuxError>> + Send>>
     } else {
         stream

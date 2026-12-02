@@ -54,10 +54,11 @@ pub async fn stream_transcribe(
         }
         Ok(mut result) => {
             if active.is_active() {
+                let inner_call_scope = active.inner_call_scope();
                 result.stream = Box::pin(ObservedStream::new(
                     result.stream,
                     active.into_guard(),
-                    true,
+                    Some(inner_call_scope),
                 ));
             } else if active.has_fetch_observers() {
                 let scope = active.into_diagnostic_scope();

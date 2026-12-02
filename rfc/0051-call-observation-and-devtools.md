@@ -183,6 +183,11 @@ impl DiagnosticScope {
     #[must_use]
     pub fn next_attempt(&self) -> Self;
 
+    /// 派生同 `call_id` 新操作帧（保留 `observers`/`inherited_observer_count`/`close_guard`，
+    /// 重置 `seq`/`attempt`/`parent`/`step_label`/`phase` 与全部原子计数器，供同一外层 scope 串行调用隔离计数）。
+    #[must_use]
+    pub fn for_operation(&self, operation: impl Into<Arc<str>>, model: DiagnosticModel) -> Self;
+
     /// 派生嵌套操作 scope（新 `call_id`、`parent_call_id = Some(self.call_id)`）：
     /// - 仅继承 `observers[..inherited_observer_count]`（为 0 时直接复用 `empty_observers()`，零分配）；
     /// - 重置 `close_guard = None`（不继承外层操作的封闭守卫）。

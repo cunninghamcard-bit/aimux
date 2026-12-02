@@ -1,7 +1,11 @@
 //! RAII `CallGuard`, `ActiveCall`, operation entry, and retry/child attempt scoping.
 
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
+
+use pin_project_lite::pin_project;
 
 use aimux_provider::error::AiMuxError;
 use aimux_provider_utils::{
@@ -213,9 +217,7 @@ pub(crate) fn enter_operation(
         match DiagnosticScope::current() {
             Some(outer) if outer.operation().is_none() => {
                 let id: Arc<str> = Arc::from(outer.call_id());
-                let s = outer
-                    .with_operation(kind.as_str())
-                    .with_model(Arc::clone(&model.provider), Arc::clone(&model.model_id));
+                let s = outer.for_operation(kind.as_str(), model.clone());
                 (s, id)
             }
             Some(outer) => {
@@ -287,26 +289,48 @@ pub(crate) fn enter_operation(
     }
 }
 
+pin_project! {
+    struct AttemptScopeFuture<F> {
+        #[pin]
+        future: F,
+        scope: Option<Option<DiagnosticScope>>,
+    }
+}
+
+impl<F: Future> Future for AttemptScopeFuture<F> {
+    type Output = F::Output;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.project();
+        let scope = this.scope.get_or_insert_with(|| {
+            DiagnosticScope::current().map(|base| {
+                let attempt_scope = base.next_attempt();
+                if attempt_scope.seq() > 0 || attempt_scope.attempt() > 1 {
+                    with_current_call_observers(|observers| {
+                        let event = ModelCallEvent {
+                            call_id: attempt_scope.call_id(),
+                            model_call: attempt_scope.model_call(),
+                            parent: attempt_scope.parent(),
+                            step_label: attempt_scope.step_label(),
+                            model: attempt_scope.model(),
+                        };
+                        for observer in observers {
+                            observer.on_model_call(&event);
+                        }
+                    });
+                }
+                attempt_scope
+            })
+        });
+        DiagnosticScope::sync_scope(scope.clone(), || this.future.poll(cx))
+    }
+}
+
 /// Runs one retry/child model attempt under the next [`DiagnosticScope`] attempt and emits
 /// [`ModelCallEvent`] for retries (`attempt > 1`) and child steps (`seq > 0`).
 pub(crate) fn run_attempt<F: Future>(future: F) -> impl Future<Output = F::Output> {
-    let next = DiagnosticScope::current().map(|base| {
-        let attempt_scope = base.next_attempt();
-        if attempt_scope.seq() > 0 || attempt_scope.attempt() > 1 {
-            with_current_call_observers(|observers| {
-                let event = ModelCallEvent {
-                    call_id: attempt_scope.call_id(),
-                    model_call: attempt_scope.model_call(),
-                    parent: attempt_scope.parent(),
-                    step_label: attempt_scope.step_label(),
-                    model: attempt_scope.model(),
-                };
-                for observer in observers {
-                    observer.on_model_call(&event);
-                }
-            });
-        }
-        attempt_scope
-    });
-    DiagnosticScope::scope(next, future)
+    AttemptScopeFuture {
+        future,
+        scope: None,
+    }
 }

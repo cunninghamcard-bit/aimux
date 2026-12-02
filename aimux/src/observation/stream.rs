@@ -5,7 +5,8 @@ use std::task::{Context, Poll};
 
 use futures::Stream;
 
-use super::{CallGuard, CallOutcome};
+use super::scope::sync_call_scope;
+use super::{CallGuard, CallOutcome, CallScope};
 use crate::generate_text::{LanguageModelUsage, TextStreamPart};
 use aimux_provider::error::AiMuxError;
 use aimux_provider::transcription_model::TranscriptionStreamPart;
@@ -76,16 +77,16 @@ pub(crate) struct ObservedStream<S> {
     inner: S,
     guard: CallGuard,
     pending_error: Option<AiMuxError>,
-    bind_diagnostic_scope: bool,
+    bind_scopes: Option<Option<CallScope>>,
 }
 
 impl<S> ObservedStream<S> {
-    pub(crate) fn new(inner: S, guard: CallGuard, bind_diagnostic_scope: bool) -> Self {
+    pub(crate) fn new(inner: S, guard: CallGuard, bind_scopes: Option<Option<CallScope>>) -> Self {
         Self {
             inner,
             guard,
             pending_error: None,
-            bind_diagnostic_scope,
+            bind_scopes,
         }
     }
 
@@ -111,9 +112,11 @@ where
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
-        let next = if this.bind_diagnostic_scope {
-            let scope = this.guard.scope_clone();
-            DiagnosticScope::sync_scope(scope, || Pin::new(&mut this.inner).poll_next(cx))
+        let next = if let Some(call_scope) = &this.bind_scopes {
+            let diag = this.guard.scope_clone();
+            sync_call_scope(call_scope.clone(), || {
+                DiagnosticScope::sync_scope(diag, || Pin::new(&mut this.inner).poll_next(cx))
+            })
         } else {
             Pin::new(&mut this.inner).poll_next(cx)
         };

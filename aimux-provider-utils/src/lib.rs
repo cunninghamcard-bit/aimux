@@ -20,6 +20,7 @@ pub mod decision_language_model;
 pub mod diagnostic_scope;
 pub mod download_blob;
 pub mod download_guard;
+mod exchange_meta;
 pub mod extract_lines;
 pub mod extract_response_headers;
 pub mod fetch;
