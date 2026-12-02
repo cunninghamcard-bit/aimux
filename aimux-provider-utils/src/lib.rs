@@ -99,7 +99,7 @@ pub use headers::{
 pub use http::{ExchangeContext, ExchangeKind, HttpBody, HttpRequest, sleep_or_abort};
 pub use inject_json_instruction::{inject_json_instruction, inject_json_instruction_into_messages};
 pub use is_valid_hostname_part::is_valid_hostname_part;
-pub use logging::{init_logging, redact_error_context};
+pub use logging::init_logging;
 pub use map_reasoning_to_provider::{
     DEFAULT_MIN_REASONING_BUDGET, DEFAULT_REASONING_BUDGET_PERCENTAGES,
     map_reasoning_to_provider_budget, map_reasoning_to_provider_effort,
@@ -133,7 +133,8 @@ pub use post_to_api::{
 };
 pub use provider_headers::{AuthScheme, Credential, ProviderHeaders};
 pub use redaction::{
-    is_sensitive_key, redact_json, sanitize_location_header, sanitize_url, sanitize_url_str,
+    is_sensitive_key, redact_error_context, redact_json, sanitize_location_header, sanitize_url,
+    sanitize_url_str,
 };
 pub use resolvable::Resolvable;
 pub use resolve_provider_reference::resolve_provider_reference;

@@ -44,7 +44,7 @@
 4. **`TraceLayer` 破坏 `LanguageModelMiddleware` 上游契约**：
    - `aimux-core/src/trace/layer.rs:123`（`impl LanguageModel` `:574`）作为独立装饰器存在，迫使 `aimux-provider/src/language_model_middleware.rs:26` 保留非上游钩子 `wrap_model`（仅 `aimux-ops/src/ops/handles.rs:217-240` 与 `wrap_language_model.rs:27` 使用）。
 5. **`aimux-provider-utils/src/logging.rs` 绑定了 workspace 唯一的 `tracing-subscriber` 依赖**：
-   - `cargo tree --invert tracing-subscriber` 实测确认，`aimux-provider-utils` 是整个 workspace 唯一引入 `tracing-subscriber`（含 `env-filter`）的 crate；且 `post_to_api.rs:201` 每次 HTTP 请求调用 `auto_init_from_env()`，`http.rs:421` 每次请求无条件调用 `body_logging_enabled()` 读环境变量。
+   - `cargo tree --invert tracing-subscriber` 实测确认，`aimux-provider-utils` 是整个 workspace 唯一引入 `tracing-subscriber`（含 `env-filter`）的 crate；且 `post_to_api.rs:201` 每次 HTTP 请求调用 `auto_init_from_env()`，`http.rs:307` 每次请求无条件调用 `body_logging_enabled()` 读环境变量。
 6. **`aimux-ops` 跨 `Owner` 泄漏录制与会话状态（RFC-0039 Gap G-a）**：
    - `aimux-ops/src/ops/recording.rs:293`、`:305` 与 `aimux-ops/src/ops/session.rs:142`、`:150` 直接写 `aimux-core` 进程全局量；同进程多个 Node `Env` 或 Python 解释器会互相覆盖，且 `sessionStore.create { infer }`（`session.rs:142`）在 `attach` 前即改写全局 `SESSION_INFERER`。
 7. **多模态 scope 审计发现 2 处现网缺口**：
@@ -119,6 +119,7 @@ Layer 1: aimux-provider (零依赖，纯 V4 规范；删除 LanguageModelMiddlew
 // aimux-provider-utils/src/diagnostic_scope.rs
 pub(crate) struct ScopeCloseGuard {
     on_close: Option<Box<dyn FnOnce() + Send + Sync>>,
+    _prev: Option<Arc<ScopeCloseGuard>>,
 }
 
 impl Drop for ScopeCloseGuard {
@@ -161,9 +162,8 @@ impl DiagnosticScope {
         additional: &[Arc<dyn FetchObserver>],
     ) -> Self;
 
-    /// 值语义构造新 `DiagnosticScope`，绑定本次操作的全新 `Arc<ScopeCloseGuard>`。
-    /// 预期仅在新操作 scope 上调用一次（`debug_assert!(self.close_guard.is_none())`）；
-    /// 若重复调用会替换并提前 drop 前一个 guard。
+    /// 值语义构造新 `DiagnosticScope`，绑定本次操作的全新 `Arc<ScopeCloseGuard>`，
+    /// 若已有前任 `close_guard` 则移入 `_prev` 字段按内先于外组合释放（零闭包嵌套）。
     /// 不原地修改外层宿主持有的 `DiagnosticScope`：宿主在同一外层 scope 下串行执行
     /// 多次操作时，外层 scope 自身不持有任何 `CloseGuard`，各次操作的 `CloseGuard` 独立释放。
     #[must_use]
@@ -171,6 +171,9 @@ impl DiagnosticScope {
         mut self,
         on_close: impl FnOnce() + Send + Sync + 'static,
     ) -> Self;
+
+    /// 同步 poll 路径绑定当前 task-local `DiagnosticScope`。
+    pub fn sync_scope<R>(scope: Option<Self>, f: impl FnOnce() -> R) -> R;
 
     /// 推进本 `seq` 的 attempt 计数器（`1, 2, ...`）：
     /// - 首次调用（`attempt == 1`）复用当前 `(seq, 1)` 已有的 `exchange_index` 计数器
@@ -331,7 +334,10 @@ pub enum CallOutcome<'a> {
     Video { result: &'a VideoResult },
     Rerank { result: &'a RerankingResult },
     Search { result: &'a SearchResult },
-    Error(&'a AiMuxError),
+    Error {
+        error: &'a AiMuxError,
+        usage: Option<&'a LanguageModelUsage>,
+    },
     Cancelled,
     Incomplete,
 }
@@ -615,7 +621,7 @@ impl LanguageModelMiddleware for TraceMiddleware {
 
 - **`aimux-provider-utils`**（emit-only `tracing`）：
   - `logging.rs` 中的 `redact_error_context`（`:175`）、`redact_request_values`（`:223`）、`redact_body`（`:160`）以及 emit 侧正文开关 `body_logging_enabled`（`AIMUX_LOG_BODY`，`:118-122`）并入 `aimux-provider-utils/src/redaction.rs`。
-  - `http.rs:421` 改为 `if tracing::enabled!(target: "aimux_provider_utils::http", tracing::Level::TRACE) && body_logging_enabled()` 短路检查，避免未启用 `trace` 时每请求读环境变量。
+  - `http.rs:307` 改为 `if tracing::enabled!(target: "aimux_provider_utils::http", tracing::Level::TRACE) && body_logging_enabled()` 短路检查，避免未启用 `trace` 时每请求读环境变量。
   - C6a 时删除 `post_to_api.rs:201` 的 `auto_init_from_env()`，并从 `aimux-provider-utils/Cargo.toml` 移除 `tracing-subscriber` 依赖。
 - **`aimux`**（emit-only `tracing`）：
   - 保留 RFC-0014 span/event（`generate`、`generate_end`、`retry`），在操作 span 上统一附带 `call_id` 字段；零 `tracing-subscriber` 依赖。
@@ -625,7 +631,7 @@ impl LanguageModelMiddleware for TraceMiddleware {
 
 ### 5.4 `provider_response_body_preference()` 归属与 `aimux-providers` 全部向上边清零
 
-全量扫描 `origin/master@e207cddb0` 下 `aimux-providers/` 对 `aimux-core` 的全部引用后，确认除 `replay.rs` 外还有一处隐藏的运行时向上边——`aimux_core::generate::provider_response_body_preference()`（定义于 `aimux-core/src/generate_text/call.rs:354-364`，作用域绑定于 `:376-378`，经 `generate_text/mod.rs:22` 导出）。4 个厂商实现都在构造响应处理器时直接把它传给 `aimux_provider_utils::create_json_response_handler_with_body`（`aimux-provider-utils/src/response_handler.rs:283`）：
+全量扫描 `origin/master@e207cddb0` 下 `aimux-providers/` 对 `aimux-core` 的全部引用后，确认除 `replay.rs` 外还有一处隐藏的运行时向上边——`aimux_core::generate::provider_response_body_preference()`（定义于 `aimux-core/src/generate_text/call.rs:354-364`，作用域绑定于 `:376-378`，经 `generate_text/mod.rs:22` 导出）。4 个厂商实现都在构造响应处理器时直接把它传给 `aimux_provider_utils::create_json_response_handler_with_body`（`aimux-provider-utils/src/response_handler.rs:284`）：
 - `aimux-providers/src/anthropic/language_model.rs:1332`（`.unwrap_or(true)`）
 - `aimux-providers/src/bedrock/chat_language_model.rs:111`（`== Some(true)`）
 - `aimux-providers/src/google/language_model.rs:183`（`.unwrap_or(true)`）
@@ -665,7 +671,7 @@ impl LanguageModelMiddleware for TraceMiddleware {
   3. `aimux-providers/src/default_providers.rs:12,:462` 两处 `` [`aimux_core::create_provider_registry`] `` 改为纯代码文本 `` `aimux::create_provider_registry` ``（保证 `cargo doc` 不依赖 `aimux-core`）；
   4. `aimux-providers/src/test_support/replay.rs:93,:95` 的 `mount_recording`（接收 `&aimux_core::recording::Recording` / `HttpExchange`）连同 5 个使用录制/回放类型的测试（`src/openai/tests/evaluation.rs` 录制/回放用例、`tests/decision_failure_e2e_test.rs`、`tests/decision_recording_test.rs`、`tests/jev_test.rs`、`tests/runtime_decision_test.rs`）迁入 `aimux-ops/tests/`（对齐 RFC-0048 §7 `:320` 与 §10 `:374`）；`aimux-providers/src/test_support/replay.rs` 仅保留不依赖 `aimux-core` 的 cassette 回放工具（`mount_cassettes`）。
 - **C6b（移除 `[dev-dependencies] aimux-core`（`aimux-providers/Cargo.toml:54`），可与 `#270` 并行）**：
-  - 将剩余 10 个 `src/*/tests/*.rs`（其中 `open_responses/tests/responses/language_model.rs:3240` 仅需把 `aimux_core::error::AiMuxError` 改为 `aimux_provider::error::AiMuxError`；其余 9 个与 `openai/tests/evaluation.rs` 非录制用例按 RFC-0044 §3.3 `:217` 迁至 `aimux` / `aimux-ops` 集成测试或改直调 provider trait）与 17 个非录制 `tests/*.rs` 迁离 `aimux-core`，并收紧 `scripts/check_crate_deps.py` 规则 9 覆盖 `dev` 依赖。
+  - 将剩余 9 个 `src/*/tests/*.rs`（连同 `openai/tests/evaluation.rs` 非录制用例，按 RFC-0044 §3.3 `:217` 迁至 `aimux` / `aimux-ops` 集成测试或改直调 provider trait；原 `open_responses/tests/responses/language_model.rs` 已于 `#555` 改用 `aimux_provider::error::AiMuxError`）与 17 个非录制 `tests/*.rs` 迁离 `aimux-core`，并收紧 `scripts/check_crate_deps.py` 规则 9 覆盖 `dev` 依赖。
 
 ---
 
@@ -706,7 +712,7 @@ impl LanguageModelMiddleware for TraceMiddleware {
 1. **3xx 重定向**：`send_following_redirects` 读取 3xx 响应头与 `Location` 后直接丢弃重定向响应体而不 drain，触发 `ObservedBodyStream::drop` → `Abandoned`；
 2. **正常流式完成**：`stream_text` 的 `spawn_stream_pump`（`aimux-core/src/generate_text/stream_step.rs:425-427`）收到 `StreamPart::Finish` 即 `break` 并 drop `ObservedBodyStream`（未再 poll 底层 TCP 流至 `Poll::Ready(None)`），同样触发 `Abandoned`。
 
-C3 的 `RecorderFetchObserver`（`aimux-core/src/recording_observer.rs:240-256`、`:375-377`）引入了 `is_redirect_status(status)` 与 `aimux-core/src/recording_observer/sse_completion.rs:197-243`（`SseCompletionTracker`，识别 OpenAI `[DONE]`、Anthropic `message_stop`、Responses `response.completed` / `response.incomplete`、Cohere `message-end`、Gemini 非 unspecified `finishReason`/`blockReason` + `usageMetadata`）来区分“协议已完整结束的 `Abandoned`”与“真正中途放弃的 `Abandoned`”。若 `#270` 丢弃该判定而把所有 `Abandoned` 原样写入 schema 3，正常 `stream_text` 与 3xx 重定向在直接 `do_stream` 读穿 `[DONE]` 或读取重定向体时会误报 `ReplayBeyondRecording`，造成 C3 P2 回归。
+C3 的 `RecorderFetchObserver`（`aimux-core/src/recording_observer.rs:240-256`、`:375-377`）引入了 `is_redirect_status(status)` 与 `aimux-core/src/recording_observer/sse_completion.rs:25-60,:197-243`（`SseCompletionTracker` 主体/`is_complete` 与 `inspect_event`，识别 OpenAI `[DONE]`、Anthropic `message_stop`、Responses `response.completed` / `response.incomplete`、Cohere `message-end`、Gemini 非 unspecified `finishReason`/`blockReason` + `usageMetadata`）来区分“协议已完整结束的 `Abandoned`”与“真正中途放弃的 `Abandoned`”。若 `#270` 丢弃该判定而把所有 `Abandoned` 原样写入 schema 3，正常 `stream_text` 与 3xx 重定向在直接 `do_stream` 读穿 `[DONE]` 或读取重定向体时会误报 `ReplayBeyondRecording`，造成 C3 P2 回归。
 
 **Crate 归属**：
 - **Layer 2（`aimux-provider-utils`）**：`ObservedFetch` 保持 **100% 协议无关**，只发射原始 `FetchExchangeTerminal::{Eof, Error { kind, message }, Abandoned}`，绝不在传输层解析厂商 SSE 帧。
@@ -756,7 +762,7 @@ terminal?:
 | **RFC-0044 C5a** | **观测原语、全模态入口接线与不变量测试**：① `aimux-provider-utils` 补 `ScopeCloseGuard`、`inherited_observer_count`、`with_on_close`/`with_operation_observers`（含 `ptr::addr_eq` 去重）、修正 `next_attempt()` 复用 `(seq, 1)` 计数器、拆分纯脱敏与 `AIMUX_LOG_BODY` 至 `redaction.rs` 并加 `tracing::enabled!(TRACE)` 短路；② `aimux-core` 新增 `observation` 模块并接通全部 11 个公开入口（含修复 `generate_video` 并发 batch/poll `seq` 与 `Auxiliary` 下载、补齐 `stream_transcribe` scope）及 `util/retry.rs`（`run_attempt`）；③ 落地 §9.1 Gate 3 的 4 路径 + panic unwind、6 场景组合、全模态 `ModelCallEvent`/`exchangeId` 与无观测者零拷贝测试 | RFC-0051 | **独立编译且既有录制/会话/ops 行为零回归**；暂保留旧 4 全局量、`TraceLayer` 与 `wrap_model`，降低单 PR 评审面 |
 | **RFC-0044 C5b** | **去 4 全局量、`TraceMiddleware` 与全消费方切换**：① `aimux-provider` 删 `wrap_model`（`language_model_middleware.rs:26`、`wrap_language_model.rs:27`）；② `aimux-core/src/trace/middleware.rs` 替换 `TraceLayer`，`aimux-core/src/devtools.rs` 新增 `Devtools` / `SessionTracker`，删除 4 全局量、`AIMUX_SESSION_INFER`、`lib.rs:95-98` 旧重导出、`operation_scope`/`RecordingOutcomeStream` 与 5 处手动 `record_transport_closed`；③ `aimux-ops` 落地 per-`Owner` `OwnerDevtools`（关闭 G-a）、`CallTargetRef` 注入、`middleware.create` 关联 `active_sessions`、清理 `ops/recording.rs:2` / `ops/session.rs:141` 旧注释并同步更新 `OpDescriptor::source_symbols`（`ops/handles.rs:350`、`ops/session.rs:72`、`ops/recording.rs:382-393`）与 `ops/tests/recording.rs:58`；④ 同步迁移 4 个 `aimux-providers` `init_recording` 测试（`src/openai/tests/evaluation.rs:757`、`tests/decision_failure_e2e_test.rs:51`、`tests/decision_recording_test.rs`、`tests/runtime_decision_test.rs`）、`aimux-web`/`aimux-cli`/`aimux-replay`、Node/Python 独立 workspace、§8.3 文档（含在 `rfc/0044:243` 回链 RFC-0051）及 §9.1 Gate 5 `v0.7.0` 迁移验证 crate | C5a | 单 PR 改完所有消费方（对齐文档 D31）；`wrap_model` 删除与 `TraceLayer -> TraceMiddleware` 同 PR 保持编译闭环；暂不新建 `aimux-devtools` crate、不搬 `logging` subscriber |
 | **RFC-0044 C6a** | **新建 `aimux-devtools`、日志迁出、切断 `aimux-providers` 普通依赖并解锁 `#270`**：① 新建 `aimux-devtools` crate 并登记 `quality/size-budgets.json`（RFC-0043）；② 将 `recording`、`recording_observer`（**含 `recording_observer/sse_completion.rs`**）、`replay`、`decision_replay`、`session`、`trace`、`devtools` 机械搬入 `aimux-devtools`；③ 将 `logging` subscriber 初始化（`AIMUX_LOG` / `AIMUX_LOG_LEVEL` 与 `tracing-subscriber` 依赖）从 `aimux-provider-utils` 一步迁入 `aimux-devtools::logging`，删除 `post_to_api.rs:201` 的 `auto_init_from_env()`，更新 `aimux-ops` 首次 dispatch/`runtime.configure` 与 CLI/Web；④ 切断 `aimux-providers` 对 `aimux-core` 普通依赖与 `aimux-devtools` 全部依赖（§5.4）：下沉 `provider_response_body_preference` 至 `aimux-provider-utils/src/response_handler.rs` 并改 4 处厂商与 `call.rs:376`，迁 `aimux-providers/src/replay.rs` 至 `aimux-ops`，改 `default_providers.rs:12,:462` doc 链接，迁 `test_support/replay.rs:93,:95` `mount_recording` + 5 个录制/回放 provider 测试至 `aimux-ops/tests/`，删除 `aimux-providers/Cargo.toml:19` 的 `[dependencies] aimux-core`；⑤ 同步更新 `aimux-ops` 中指向 `aimux_core` / `aimux_provider_utils::logging` 的 `OpDescriptor::source_symbols`（`runtime.rs:57`、`replay.rs:72,:91`、`trace.rs:230-285`、`handles.rs:350`）并搬移 core 录制/回放/trace/session/logging 集成测试；⑥ 在 `scripts/check_crate_deps.py` 落地规则 7–11 及 `scripts/tests/test_check_crate_deps.py` 单测（§9.1 Gate 1） | C5b | 纯机械搬移，不改运行语义；**合入后立即解锁 `#270`** |
-| **RFC-0044 C6b** | **清零 `aimux-providers` `[dev-dependencies] aimux-core`**：将剩余 10 个 `src/*/tests/*.rs`（含 `open_responses/tests/responses/language_model.rs:3240` 改用 `aimux_provider::error::AiMuxError`）与 17 个非录制 `tests/*.rs` 迁离 `aimux-core`（对齐 RFC-0044 §3.3 `:217`），删除 `aimux-providers/Cargo.toml:54`，并在 `scripts/check_crate_deps.py` 将规则 9 收紧为禁止 `aimux-providers` 任何依赖类型（含 `dev`）指向 `aimux-core`/`aimux` | C6a | 可与 `#270` 并行推进，不阻塞 `#270` |
+| **RFC-0044 C6b** | **清零 `aimux-providers` `[dev-dependencies] aimux-core`**：将剩余 9 个 `src/*/tests/*.rs` 与 17 个非录制 `tests/*.rs` 迁离 `aimux-core`（对齐 RFC-0044 §3.3 `:217`），删除 `aimux-providers/Cargo.toml:54`，并在 `scripts/check_crate_deps.py` 将规则 9 收紧为禁止 `aimux-providers` 任何依赖类型（含 `dev`）指向 `aimux-core`/`aimux` | C6a | 可与 `#270` 并行推进，不阻塞 `#270` |
 | **`#270`（RFC-0048）** | 在 `aimux-devtools` 直接实现 schema 3 写入侧（按 §7.1 复用 `recording_observer/sse_completion.rs`）与传输回放，删除 schema 2 适配层 `RecorderFetchObserver`、schema 2 与 `rebuild_provider` | C6a | **`aimux-provider` / `aimux-provider-utils` / `aimux` 零改动** |
 
 ### 8.3 文档同步与登记差异（随 C5 / C6 PR 同步更新）
@@ -889,8 +895,7 @@ aimux_devtools::logging::auto_init_from_env();
      - **规则 8**：`aimux-devtools` 的内部工作区依赖（normal/dev/build 及传递闭包）仅允许 `aimux-provider`、`aimux-provider-utils`、`aimux-core`（C7 后 `aimux`），不得依赖 `aimux-providers`、`aimux-ops`、`aimux-ffi` 或 `tools/*`；
      - **规则 9（C6a 生效，C6b 收紧）**：`aimux-providers` 的非 dev 依赖闭包（normal/build）不得包含 `aimux-core`（C7 后 `aimux`），且全部依赖类型（normal/dev/build 及传递闭包）不得包含 `aimux-devtools`；**C6b** 合入后将 `aimux-core`/`aimux` 禁令收紧至 normal/dev/build 全量；
      - **规则 10**：四个核心库 crate（`aimux-provider`、`aimux-provider-utils`、`aimux-core`/C7 后 `aimux`、`aimux-providers`）的非 dev 传递依赖闭包均不得包含 `tracing-subscriber`；
-     - **规则 11（扩展现有规则 6 `check_no_core_reexports`）**：L1 禁止兼容重导出检查同步覆盖禁止 `aimux-core`/`aimux` 重导出 `aimux_devtools`，以及禁止 `aimux-devtools` 对下层 crate 做兼容重导出；
-     - （注：现有规则 4 的 `ALLOWED_PROVIDER_UTILS_INTERNAL_DEPS` 中 `aimux-stream` 项待 RFC-0044 C0 合入后一并移除。）
+     - **规则 11（扩展现有规则 6 `check_no_core_reexports`）**：L1 禁止兼容重导出检查同步覆盖禁止 `aimux-core`/`aimux` 重导出 `aimux_devtools`，以及禁止 `aimux-devtools` 对下层 crate 做兼容重导出。
 2. **全局可变状态检查（RFC-0044 §8 第 2 条，C5b 生效）**：
    - `aimux` 中不存在 `RECORDER`、`SESSION_STORE`、`SESSION_INFERER`、`INFER_ENV_CHECKED` 与 `AIMUX_SESSION_INFER`；仅保留 `observation::CALL_SEQ`（单调原子计数器，无共享业务状态）及允许列表内的上游对等项。
 3. **不变量与边界测试矩阵（C5a / C5b 必含；C6a 保留通过并补齐 `provider_response_body_preference` 与 `sse_completion` 回归测试）**：
