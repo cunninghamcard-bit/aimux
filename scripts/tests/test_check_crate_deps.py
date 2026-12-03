@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_crate_deps  # noqa: E402
@@ -21,6 +22,11 @@ def _make_metadata(
     extra_packages: list[dict] | None = None,
     extra_nodes: list[dict] | None = None,
     aimux_deps: list[dict] | None = None,
+    aimux_resolve_deps: list[dict] | None = None,
+    devtools_deps: list[dict] | None = None,
+    devtools_resolve_deps: list[dict] | None = None,
+    providers_deps: list[dict] | None = None,
+    providers_resolve_deps: list[dict] | None = None,
 ) -> dict:
     packages = [
         {
@@ -47,9 +53,29 @@ def _make_metadata(
             ],
         },
         {
+            "id": "aimux-devtools 0.7.0",
+            "name": "aimux-devtools",
+            "dependencies": (
+                devtools_deps
+                if devtools_deps is not None
+                else [
+                    {"name": "aimux-provider", "kind": None, "features": []},
+                    {"name": "aimux-provider-utils", "kind": None, "features": []},
+                    {"name": "aimux", "kind": None, "features": []},
+                ]
+            ),
+        },
+        {
             "id": "aimux-providers 0.7.0",
             "name": "aimux-providers",
-            "dependencies": [{"name": "aimux-provider", "kind": None, "features": []}],
+            "dependencies": (
+                providers_deps
+                if providers_deps is not None
+                else [
+                    {"name": "aimux-provider", "kind": None, "features": []},
+                    {"name": "aimux-provider-utils", "kind": None, "features": []},
+                ]
+            ),
         },
     ] + (extra_packages or [])
     nodes = [
@@ -67,14 +93,37 @@ def _make_metadata(
         },
         {
             "id": "aimux 0.7.0",
-            "deps": [
-                {"pkg": "aimux-provider 0.7.0", "dep_kinds": [{"kind": None}]},
-                {"pkg": "aimux-provider-utils 0.7.0", "dep_kinds": [{"kind": None}]},
-            ],
+            "deps": (
+                aimux_resolve_deps
+                if aimux_resolve_deps is not None
+                else [
+                    {"pkg": "aimux-provider 0.7.0", "dep_kinds": [{"kind": None}]},
+                    {"pkg": "aimux-provider-utils 0.7.0", "dep_kinds": [{"kind": None}]},
+                ]
+            ),
+        },
+        {
+            "id": "aimux-devtools 0.7.0",
+            "deps": (
+                devtools_resolve_deps
+                if devtools_resolve_deps is not None
+                else [
+                    {"pkg": "aimux-provider 0.7.0", "dep_kinds": [{"kind": None}]},
+                    {"pkg": "aimux-provider-utils 0.7.0", "dep_kinds": [{"kind": None}]},
+                    {"pkg": "aimux 0.7.0", "dep_kinds": [{"kind": None}]},
+                ]
+            ),
         },
         {
             "id": "aimux-providers 0.7.0",
-            "deps": [{"pkg": "aimux-provider 0.7.0", "dep_kinds": [{"kind": None}]}],
+            "deps": (
+                providers_resolve_deps
+                if providers_resolve_deps is not None
+                else [
+                    {"pkg": "aimux-provider 0.7.0", "dep_kinds": [{"kind": None}]},
+                    {"pkg": "aimux-provider-utils 0.7.0", "dep_kinds": [{"kind": None}]},
+                ]
+            ),
         },
     ] + (extra_nodes or [])
     return {
@@ -82,6 +131,7 @@ def _make_metadata(
             "aimux-provider 0.7.0",
             "aimux-provider-utils 0.7.0",
             "aimux 0.7.0",
+            "aimux-devtools 0.7.0",
             "aimux-providers 0.7.0",
         ],
         "packages": packages,
@@ -193,17 +243,30 @@ class CheckCrateDepsTests(unittest.TestCase):
 
     def test_rejects_l1_reexport_in_aimux_lib_rs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            lib = Path(tmp) / "aimux" / "src" / "lib.rs"
-            lib.parent.mkdir(parents=True)
-            lib.write_text(
+            root = Path(tmp)
+            for d in ("aimux/src", "aimux-devtools/src", "aimux-providers/src"):
+                (root / d).mkdir(parents=True)
+            (root / "aimux/src/lib.rs").write_text(
                 "pub use aimux_provider::error;\n"
                 "pub use ::aimux_provider::types;\n"
                 "pub use\n"
-                "    aimux_provider_utils::message;\n",
+                "    aimux_provider_utils::message;\n"
+                "pub use aimux_devtools::devtools;\n",
                 encoding="utf-8",
             )
-            errors = check_crate_deps.check_no_aimux_reexports(Path(tmp))
-            self.assertEqual(len(errors), 3)
+            (root / "aimux-devtools/src/lib.rs").write_text(
+                "pub use aimux::generate;\n"
+                "pub use aimux_provider::error;\n"
+                "pub use aimux_provider_utils::redaction;\n",
+                encoding="utf-8",
+            )
+            (root / "aimux-providers/src/lib.rs").write_text(
+                "pub use aimux_provider_utils::logging::init_logging;\n"
+                "pub use aimux_devtools::replay::rebuild_provider;\n",
+                encoding="utf-8",
+            )
+            errors = check_crate_deps.check_no_aimux_reexports(root)
+            self.assertEqual(len(errors), 9, errors)
 
     def test_rejects_provider_utils_depending_on_aimux(self) -> None:
         meta = _make_metadata(
@@ -341,13 +404,13 @@ class CheckCrateDepsTests(unittest.TestCase):
             root = Path(tmp)
             samples = {
                 "aimux/src/recording.rs": "static RECORDER: usize = 0;\n",
-                "aimux/src/session.rs": (
+                "aimux-devtools/src/session.rs": (
                     "static SESSION_STORE: usize = 0;\n"
                     "static SESSION_INFERER: usize = 0;\n"
                     "static INFER_ENV_CHECKED: usize = 0;\n"
                     'let _ = std::env::var("AIMUX_SESSION_INFER");\n'
                 ),
-                "aimux/src/trace/layer.rs": "pub struct TraceLayer;\n",
+                "aimux-devtools/src/trace/layer.rs": "pub struct TraceLayer;\n",
                 "aimux-provider/src/language_model_middleware.rs": "fn wrap_model(&self) {}\n",
             }
             for rel, content in samples.items():
@@ -361,18 +424,117 @@ class CheckCrateDepsTests(unittest.TestCase):
     def test_allows_clean_devtools_and_provider_sources(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "aimux" / "src").mkdir(parents=True)
-            (root / "aimux" / "src" / "devtools.rs").write_text(
+            for d in ("aimux/src", "aimux-devtools/src", "aimux-provider/src"):
+                (root / d).mkdir(parents=True)
+            (root / "aimux" / "src" / "lib.rs").write_text("pub mod observation;\n", encoding="utf-8")
+            (root / "aimux-devtools" / "src" / "devtools.rs").write_text(
                 "// Comments mentioning RECORDER or wrap_model are ignored.\npub struct Devtools;\n",
                 encoding="utf-8",
             )
-            (root / "aimux-provider" / "src").mkdir(parents=True)
             (root / "aimux-provider" / "src" / "language_model_middleware.rs").write_text(
                 "pub trait LanguageModelMiddleware {}\n",
                 encoding="utf-8",
             )
             errors = check_crate_deps.check_no_devtools_globals_or_wrap_model(root)
             self.assertEqual(errors, [])
+
+    def test_rule7_rejects_aimux_depending_on_devtools_direct_or_transitive(self) -> None:
+        direct = _make_metadata(
+            aimux_deps=[{"name": "aimux-devtools", "kind": "dev", "features": []}],
+        )
+        errors = check_crate_deps.check_metadata(direct)
+        self.assertTrue(any("aimux" in e and "`aimux-devtools`" in e for e in errors), errors)
+
+        transitive = _make_metadata(
+            aimux_resolve_deps=[{"pkg": "helper 1.0.0", "dep_kinds": [{"kind": "dev"}]}],
+            extra_packages=[{"id": "helper 1.0.0", "name": "helper", "dependencies": []}],
+            extra_nodes=[
+                {
+                    "id": "helper 1.0.0",
+                    "deps": [{"pkg": "aimux-devtools 0.7.0", "dep_kinds": [{"kind": None}]}],
+                }
+            ],
+        )
+        errors = check_crate_deps.check_metadata(transitive)
+        self.assertTrue(
+            any("aimux transitive" in e and "`aimux-devtools`" in e for e in errors),
+            errors,
+        )
+
+    def test_rule8_restricts_aimux_devtools_internal_deps(self) -> None:
+        meta = _make_metadata(
+            devtools_deps=[{"name": "aimux-providers", "kind": "dev", "features": []}],
+            devtools_resolve_deps=[
+                {"pkg": "aimux-providers 0.7.0", "dep_kinds": [{"kind": "dev"}]}
+            ],
+        )
+        errors = check_crate_deps.check_metadata(meta)
+        self.assertTrue(
+            any("aimux-devtools" in e and "`aimux-providers`" in e for e in errors),
+            errors,
+        )
+
+        missing = _make_metadata()
+        missing["workspace_members"].remove("aimux-devtools 0.7.0")
+        errors = check_crate_deps.check_metadata(missing)
+        self.assertTrue(any("`aimux-devtools`" in e for e in errors), errors)
+
+    def test_rule9_providers_dep_restrictions_and_c6b_toggle(self) -> None:
+        normal_aimux = _make_metadata(
+            providers_deps=[{"name": "aimux", "kind": None, "features": []}],
+            providers_resolve_deps=[{"pkg": "aimux 0.7.0", "dep_kinds": [{"kind": None}]}],
+        )
+        errors = check_crate_deps.check_metadata(normal_aimux)
+        self.assertTrue(any("aimux-providers" in e and "`aimux`" in e for e in errors), errors)
+
+        dev_devtools = _make_metadata(
+            providers_deps=[{"name": "aimux-devtools", "kind": "dev", "features": []}],
+            providers_resolve_deps=[
+                {"pkg": "aimux-devtools 0.7.0", "dep_kinds": [{"kind": "dev"}]}
+            ],
+        )
+        errors = check_crate_deps.check_metadata(dev_devtools)
+        self.assertTrue(
+            any("aimux-providers" in e and "`aimux-devtools`" in e for e in errors),
+            errors,
+        )
+
+        dev_aimux = _make_metadata(
+            providers_deps=[{"name": "aimux", "kind": "dev", "features": []}],
+            providers_resolve_deps=[{"pkg": "aimux 0.7.0", "dep_kinds": [{"kind": "dev"}]}],
+        )
+        self.assertEqual(check_crate_deps.check_metadata(dev_aimux), [])
+        with mock.patch.object(check_crate_deps, "ALLOW_PROVIDERS_DEV_DEP_ON_AIMUX", False):
+            errors = check_crate_deps.check_metadata(dev_aimux)
+            self.assertTrue(
+                any("aimux-providers" in e and "`aimux`" in e for e in errors),
+                errors,
+            )
+
+    def test_rule10_rejects_tracing_subscriber_in_all_four_core_crates(self) -> None:
+        ts_pkg = {"id": "tracing-subscriber 0.3.0", "name": "tracing-subscriber", "dependencies": []}
+        ts_node = {"id": "tracing-subscriber 0.3.0", "deps": []}
+        for field_deps, field_resolve, crate_name in [
+            ("provider_deps", "provider_resolve_deps", "aimux-provider"),
+            ("utils_deps", "utils_resolve_deps", "aimux-provider-utils"),
+            ("aimux_deps", "aimux_resolve_deps", "aimux"),
+            ("providers_deps", "providers_resolve_deps", "aimux-providers"),
+        ]:
+            meta = _make_metadata(
+                **{
+                    field_deps: [{"name": "tracing-subscriber", "kind": "dev", "features": []}],
+                    field_resolve: [
+                        {"pkg": "tracing-subscriber 0.3.0", "dep_kinds": [{"kind": "dev"}]}
+                    ],
+                },
+                extra_packages=[ts_pkg],
+                extra_nodes=[ts_node],
+            )
+            errors = check_crate_deps.check_metadata(meta)
+            self.assertTrue(
+                any(crate_name in e and "`tracing-subscriber`" in e for e in errors),
+                f"{crate_name}: {errors}",
+            )
 
 
 if __name__ == "__main__":

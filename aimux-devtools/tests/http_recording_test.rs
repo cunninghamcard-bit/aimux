@@ -5,9 +5,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use aimux::devtools::Devtools;
 use aimux::observation::{CallObserver, CallScope};
-use aimux::recording::{
+use aimux_devtools::devtools::Devtools;
+use aimux_devtools::recording::{
     JsonlRecorder, OutcomeRecord, OutcomeStatus, Recorder, RecorderFetchObserver, Recording,
 };
 use aimux_provider_utils::{
@@ -459,7 +459,7 @@ async fn an_exchange_takes_the_call_id_from_the_diagnostic_scope() {
 #[tokio::test]
 async fn nested_operation_links_parent_call_id_and_avoids_duplicate_recording() {
     use aimux::generate::{GenerateTextOptions, generate_text};
-    use aimux::recording::RingRecorder;
+    use aimux_devtools::recording::RingRecorder;
     use aimux_provider::error::AiMuxError;
     use aimux_provider::language_model::LanguageModel;
     use aimux_provider::options::CallOptions;
@@ -588,8 +588,8 @@ async fn nested_operation_links_parent_call_id_and_avoids_duplicate_recording() 
 
 #[tokio::test]
 async fn dropped_stream_after_head_is_recorded_error_free_and_mock_replayable() {
-    use aimux::recording::RingRecorder;
-    use aimux::replay::MockReplayModel;
+    use aimux_devtools::recording::RingRecorder;
+    use aimux_devtools::replay::MockReplayModel;
     use aimux_provider::language_model::LanguageModel;
     use aimux_provider::options::CallOptions;
     use aimux_provider_utils::{FetchRequest, default_fetch};
@@ -834,8 +834,8 @@ async fn prepare_prompt_download_runs_under_prepare_phase_of_operation_scope() {
 async fn completed_sse_stream_dropped_after_done_marker_is_mock_replayable() {
     use aimux::generate::{GenerateTextOptions, stream_text};
     use aimux::generate_text::TextStreamPart;
-    use aimux::recording::RingRecorder;
-    use aimux::replay::MockReplayModel;
+    use aimux_devtools::recording::RingRecorder;
+    use aimux_devtools::replay::MockReplayModel;
     use aimux_provider::error::AiMuxError;
     use aimux_provider::language_model::LanguageModel;
     use aimux_provider::language_model_message::LanguageModelMessage;
@@ -1052,8 +1052,8 @@ async fn completed_sse_stream_dropped_after_done_marker_is_mock_replayable() {
 async fn stalled_sse_stream_dropped_on_core_chunk_timeout_is_not_mock_replayable() {
     use aimux::generate::{GenerateTextOptions, stream_text};
     use aimux::generate_text::TextStreamPart;
-    use aimux::recording::RingRecorder;
-    use aimux::replay::MockReplayModel;
+    use aimux_devtools::recording::RingRecorder;
+    use aimux_devtools::replay::MockReplayModel;
     use aimux_provider::error::AiMuxError;
     use aimux_provider::language_model::LanguageModel;
     use aimux_provider::language_model_message::LanguageModelMessage;
@@ -1239,7 +1239,7 @@ async fn stalled_sse_stream_dropped_on_core_chunk_timeout_is_not_mock_replayable
 
 #[tokio::test]
 async fn sse_completion_detection_handles_protocol_markers_and_rejects_incomplete_drops() {
-    use aimux::recording::RingRecorder;
+    use aimux_devtools::recording::RingRecorder;
     use aimux_provider_utils::{Fetch, FetchError, FetchRequest, FetchResponse, observe_fetch};
     use bytes::Bytes;
     use futures::StreamExt;
@@ -1440,7 +1440,7 @@ async fn sse_completion_detection_handles_protocol_markers_and_rejects_incomplet
 
 #[tokio::test]
 async fn signed_redirect_location_is_sanitized_in_recorded_and_exported_jsonl() {
-    use aimux::recording::RingRecorder;
+    use aimux_devtools::recording::RingRecorder;
     use aimux_provider_utils::{
         create_binary_response_handler, create_status_code_error_response_handler, get_from_api,
     };

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
-use aimux::recording::RecordingError;
+use aimux_devtools::recording::RecordingError;
 use aimux_ops::envelope::{BindingError, ErrorDomain, ErrorEnvelope, OpsError, ProtocolError};
 use aimux_ops::handle::HandleKind;
 use aimux_provider::error::{AiMuxError, ApiCallError, RetryError, RetryErrorReason};

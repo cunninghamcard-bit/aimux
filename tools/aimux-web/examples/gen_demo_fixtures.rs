@@ -9,7 +9,7 @@
 //!
 //! The rest only enrich the Traces / Sessions listing.
 
-use aimux::recording::{
+use aimux_devtools::recording::{
     HttpExchange, HttpRecord, InputRecord, OutcomeRecord, OutcomeStatus, ProviderRecord, Recording,
     ResponseRecord, TimingRecord,
 };
@@ -41,7 +41,7 @@ fn recording(
         ..Default::default()
     };
     Recording {
-        schema: aimux::recording::RECORDING_SCHEMA,
+        schema: aimux_devtools::recording::RECORDING_SCHEMA,
         call_id: call_id.into(),
         recorded_at: recorded_at.into(),
         input: InputRecord {

@@ -406,8 +406,8 @@ fn type_contract(serialize: bool) -> (Vec<Value>, Value) {
         use crate::op::TypeRef;
         for ty in [
             TypeRef::of::<crate::ErrorEnvelope>(),
-            TypeRef::of::<aimux::recording::Recording>(),
-            TypeRef::of::<aimux::trace::TraceRecord>(),
+            TypeRef::of::<aimux_devtools::recording::Recording>(),
+            TypeRef::of::<aimux_devtools::trace::TraceRecord>(),
             // These content projections were previously reachable from the text snapshot.
             TypeRef::of::<aimux::generate_text::ReasoningPart>(),
             TypeRef::of::<aimux::generate_text::TaggedToolResult>(),
@@ -456,7 +456,7 @@ mod tests {
         let value = manifest();
         assert_eq!(
             manifest_digest(),
-            "8e4b5ab39a02176e351430aac326ab84408f51d2f5bf33d2f0399ec791c98f7c",
+            "3e105fe86b6a771df04b59a036d62b80903b651ba4aa9e397910b9c0e759e70e",
         );
         assert_eq!(value["abiVersion"], 65536);
         assert_eq!(value["opsVersion"], "1.0");

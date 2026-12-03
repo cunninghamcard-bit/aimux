@@ -30,9 +30,6 @@ static REQUESTED_LEVEL: OnceLock<String> = OnceLock::new();
 /// traffic stays silent.
 const DEFAULT_LEVEL: &str = "warn";
 
-// Compatibility re-export preserved through C5a until C6a moves `logging.rs` to `aimux-devtools`.
-pub use crate::redaction::redact_error_context;
-
 /// Initialize the global logger (idempotent). Every entry point funnels here.
 ///
 /// Precedence: `AIMUX_LOG` (RUST_LOG-style directives) > `AIMUX_LOG_LEVEL`
@@ -62,7 +59,7 @@ fn init_once(level: Option<&str>) -> bool {
     applied
 }
 
-/// Programmatic init: `aimux_providers::init_logging("debug")`.
+/// Programmatic init: `aimux_devtools::logging::init_logging("debug")`.
 ///
 /// Idempotent — later calls are no-ops. If the consumer already installed a
 /// global subscriber, this does nothing.
@@ -97,12 +94,12 @@ pub fn configure_logging(level: &str) -> Result<(), LoggingFrozen> {
 #[error("logging is frozen")]
 pub struct LoggingFrozen;
 
-/// Lazy env-driven auto-init, called by the shared API-call primitive.
+/// Lazy env-driven auto-init, called by `aimux-ops` dispatch and CLI/Web entrypoints.
 ///
 /// Cheap when already initialized (`Once::is_completed` is a single atomic
 /// load). Registers a subscriber only when an `AIMUX_LOG*` env var is present
 /// **and** no global subscriber exists yet.
-pub(crate) fn auto_init_from_env() {
+pub fn auto_init_from_env() {
     if INIT.is_completed() || tracing::dispatcher::has_been_set() {
         return;
     }
@@ -159,7 +156,6 @@ impl Write for CaptureSink {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::redaction::{BODY_LOG_LIMIT, redact_body};
     use serial_test::serial;
 
     /// RAII guard: cleans up the logging env vars on drop (including panic),
@@ -265,48 +261,6 @@ mod tests {
     }
 
     #[test]
-    fn redact_json_body() {
-        let body = r#"{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"api_key":"sk-secret","nested":{"authorization":"Bearer xyz","token":"t"}}"#;
-        let out = redact_body(body);
-        assert!(!out.contains("sk-secret"), "api_key value leaked: {out}");
-        assert!(!out.contains("Bearer xyz"), "authorization leaked: {out}");
-        assert!(
-            out.contains("\"api_key\":\"[REDACTED]\""),
-            "api_key not redacted: {out}"
-        );
-        assert!(
-            out.contains("\"authorization\":\"[REDACTED]\""),
-            "authorization not redacted: {out}"
-        );
-        assert!(
-            out.contains("\"model\":\"gpt-4o\""),
-            "innocent field changed: {out}"
-        );
-    }
-
-    #[test]
-    fn redact_truncates_long_body() {
-        let body = "x".repeat(BODY_LOG_LIMIT + 500);
-        let out = redact_body(&body);
-        assert!(out.len() <= BODY_LOG_LIMIT);
-    }
-
-    #[test]
-    fn truncation_respects_utf8_char_boundaries() {
-        // A 3-byte char straddling the limit must be dropped whole, not split
-        // (a byte-index slice would panic mid-char).
-        let body = format!("{}中中", "x".repeat(BODY_LOG_LIMIT - 1));
-        let out = redact_body(&body);
-        assert_eq!(out, "x".repeat(BODY_LOG_LIMIT - 1));
-    }
-
-    #[test]
-    fn redact_non_json_passthrough() {
-        let body = "not json at all";
-        assert_eq!(redact_body(body), body);
-    }
-
-    #[test]
     #[serial]
     fn filter_precedence_env_level() {
         let _g = EnvGuard::set("AIMUX_LOG_LEVEL", "debug");
@@ -322,7 +276,7 @@ mod tests {
     #[test]
     #[serial]
     fn filter_precedence_aimux_log_wins() {
-        let _g1 = EnvGuard::set("AIMUX_LOG", "aimux_provider_utils=error");
+        let _g1 = EnvGuard::set("AIMUX_LOG", "aimux_devtools=error");
         let _g2 = EnvGuard::set("AIMUX_LOG_LEVEL", "debug");
         let (captured, _guard) = capture(build_filter(None));
         tracing::debug!("debug-must-be-filtered");

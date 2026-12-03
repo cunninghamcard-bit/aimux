@@ -16,7 +16,6 @@ exclude = ["tests/**", "src/**/tests/**", "src/**/tests.rs", "src/**/*_tests.rs"
 [dependencies]
 schemars = { workspace = true }
 aimux-provider = { workspace = true }
-aimux = { workspace = true }
 aimux-provider-utils = { workspace = true }
 
 async-trait = { workspace = true }
@@ -47,6 +46,8 @@ realtime = ["aimux-provider-utils/ws"]
 test-support = ["dep:wiremock"]
 
 [dev-dependencies]
+# Temporary dev-only dependency until RFC-0051 C6b migrates remaining non-recording provider tests.
+aimux = { workspace = true }
 aimux-providers = { path = ".", default-features = false, features = ["test-support"] }
 # WebSocket server side for realtime transcription integration tests.
 tokio-tungstenite = { workspace = true }

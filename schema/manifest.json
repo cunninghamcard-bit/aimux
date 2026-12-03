@@ -1,6 +1,6 @@
 {
   "abiVersion": 65536,
-  "digest": "8e4b5ab39a02176e351430aac326ab84408f51d2f5bf33d2f0399ec791c98f7c",
+  "digest": "3e105fe86b6a771df04b59a036d62b80903b651ba4aa9e397910b9c0e759e70e",
   "errorCodes": [
     {
       "aliases": [],
@@ -271,7 +271,7 @@
     "SessionStore",
     "ReplaySession"
   ],
-  "inputHash": "8e4b5ab39a02176e351430aac326ab84408f51d2f5bf33d2f0399ec791c98f7c",
+  "inputHash": "3e105fe86b6a771df04b59a036d62b80903b651ba4aa9e397910b9c0e759e70e",
   "manifestRevision": "1",
   "ops": [
     {
@@ -688,7 +688,7 @@
       "sideEffects": true,
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
-        "aimux::trace::TraceMiddleware::new"
+        "aimux_devtools::trace::TraceMiddleware::new"
       ],
       "terminalType": null
     },
@@ -1249,7 +1249,7 @@
       "sideEffects": true,
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
-        "aimux::devtools::RecorderObserver"
+        "aimux_devtools::devtools::RecorderObserver"
       ],
       "terminalType": null
     },
@@ -1269,8 +1269,8 @@
       "sideEffects": true,
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
-        "aimux::recording::RingRecorder",
-        "aimux::recording::JsonlRecorder"
+        "aimux_devtools::recording::RingRecorder",
+        "aimux_devtools::recording::JsonlRecorder"
       ],
       "terminalType": null
     },
@@ -1548,7 +1548,7 @@
       "sideEffects": false,
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
-        "aimux::recording::Recording"
+        "aimux_devtools::recording::Recording"
       ],
       "terminalType": null
     },
@@ -1570,7 +1570,7 @@
       "sideEffects": false,
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
-        "aimux::replay::MockReplayModel::recordings"
+        "aimux_devtools::replay::MockReplayModel::recordings"
       ],
       "terminalType": null
     },
@@ -1607,7 +1607,7 @@
       "sideEffects": true,
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
-        "aimux::replay::replay_with_model"
+        "aimux_devtools::replay::replay_with_model"
       ],
       "terminalType": null
     },
@@ -1657,7 +1657,7 @@
       "sideEffects": true,
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
-        "aimux_provider_utils::logging::configure_logging",
+        "aimux_devtools::logging::configure_logging",
         "aimux_provider_utils::fetch::configure_startup_proxy"
       ],
       "terminalType": null
@@ -1731,7 +1731,7 @@
       "sideEffects": true,
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
-        "aimux::devtools::SessionTracker"
+        "aimux_devtools::devtools::SessionTracker"
       ],
       "terminalType": null
     },
@@ -1746,7 +1746,7 @@
       "requestType": "aimux_ops::ops::session::SessionStoreCallsParams",
       "requiredCapabilities": [],
       "resultOwnership": "owned",
-      "resultType": "[aimux::session::SessionCall]",
+      "resultType": "[aimux_devtools::session::SessionCall]",
       "retryOwner": "none",
       "runtimeHandleFields": [],
       "scope": "current",
@@ -1789,7 +1789,7 @@
       "requestType": "aimux_ops::ops::operation::EmptyParams",
       "requiredCapabilities": [],
       "resultOwnership": "owned",
-      "resultType": "[aimux::session::SessionView]",
+      "resultType": "[aimux_devtools::session::SessionView]",
       "retryOwner": "none",
       "runtimeHandleFields": [],
       "scope": "current",
@@ -2079,7 +2079,7 @@
       "requestType": "aimux_ops::ops::trace::TraceAggregateParams",
       "requiredCapabilities": [],
       "resultOwnership": "owned",
-      "resultType": "[aimux::trace::store::TraceStats]",
+      "resultType": "[aimux_devtools::trace::store::TraceStats]",
       "retryOwner": "none",
       "runtimeHandleFields": [],
       "scope": "current",
@@ -2087,7 +2087,7 @@
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
         "aimux_trace_aggregate",
-        "aimux::trace::RingTraceStore::aggregate"
+        "aimux_devtools::trace::RingTraceStore::aggregate"
       ],
       "terminalType": null
     },
@@ -2110,7 +2110,7 @@
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
         "aimux_trace_clear",
-        "aimux::trace::RingTraceStore::clear"
+        "aimux_devtools::trace::RingTraceStore::clear"
       ],
       "terminalType": null
     },
@@ -2130,7 +2130,7 @@
       "sideEffects": true,
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
-        "aimux::trace::RingTraceStore::with_capacity"
+        "aimux_devtools::trace::RingTraceStore::with_capacity"
       ],
       "terminalType": null
     },
@@ -2153,7 +2153,7 @@
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
         "aimux_trace_export_jsonl",
-        "aimux::trace::RingTraceStore::export_jsonl"
+        "aimux_devtools::trace::RingTraceStore::export_jsonl"
       ],
       "terminalType": null
     },
@@ -2168,7 +2168,7 @@
       "requestType": "aimux_ops::ops::trace::TraceSessionParams",
       "requiredCapabilities": [],
       "resultOwnership": "owned",
-      "resultType": "aimux::trace::store::SessionChainView",
+      "resultType": "aimux_devtools::trace::store::SessionChainView",
       "retryOwner": "none",
       "runtimeHandleFields": [],
       "scope": "current",
@@ -2176,7 +2176,7 @@
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
         "aimux_trace_session_chain",
-        "aimux::trace::RingTraceStore::session_chain"
+        "aimux_devtools::trace::RingTraceStore::session_chain"
       ],
       "terminalType": null
     },
@@ -2191,7 +2191,7 @@
       "requestType": "aimux_ops::ops::trace::TraceSessionParams",
       "requiredCapabilities": [],
       "resultOwnership": "owned",
-      "resultType": "[aimux::trace::store::SessionStepStat]",
+      "resultType": "[aimux_devtools::trace::store::SessionStepStat]",
       "retryOwner": "none",
       "runtimeHandleFields": [],
       "scope": "current",
@@ -2199,7 +2199,7 @@
       "sinceOpsVersion": "1.0",
       "sourceSymbolInventory": [
         "aimux_trace_session_trajectory",
-        "aimux::trace::RingTraceStore::session_cache_trajectory"
+        "aimux_devtools::trace::RingTraceStore::session_cache_trajectory"
       ],
       "terminalType": null
     },
@@ -19830,6 +19830,30 @@
           }
         ]
       },
+      "_aimux_devtools_session_SessionCall_": {
+        "items": {
+          "$ref": "#/typeDefs/output/SessionCall"
+        },
+        "type": "array"
+      },
+      "_aimux_devtools_session_SessionView_": {
+        "items": {
+          "$ref": "#/typeDefs/output/SessionView"
+        },
+        "type": "array"
+      },
+      "_aimux_devtools_trace_store_SessionStepStat_": {
+        "items": {
+          "$ref": "#/typeDefs/output/SessionStepStat"
+        },
+        "type": "array"
+      },
+      "_aimux_devtools_trace_store_TraceStats_": {
+        "items": {
+          "$ref": "#/typeDefs/output/TraceStats"
+        },
+        "type": "array"
+      },
       "_aimux_provider_provider_RuntimeModel_": {
         "items": {
           "$ref": "#/typeDefs/output/RuntimeModel"
@@ -19839,30 +19863,6 @@
       "_aimux_provider_utils_package_descriptor_PackageDescriptor_": {
         "items": {
           "$ref": "#/typeDefs/output/PackageDescriptor"
-        },
-        "type": "array"
-      },
-      "_aimux_session_SessionCall_": {
-        "items": {
-          "$ref": "#/typeDefs/output/SessionCall"
-        },
-        "type": "array"
-      },
-      "_aimux_session_SessionView_": {
-        "items": {
-          "$ref": "#/typeDefs/output/SessionView"
-        },
-        "type": "array"
-      },
-      "_aimux_trace_store_SessionStepStat_": {
-        "items": {
-          "$ref": "#/typeDefs/output/SessionStepStat"
-        },
-        "type": "array"
-      },
-      "_aimux_trace_store_TraceStats_": {
-        "items": {
-          "$ref": "#/typeDefs/output/TraceStats"
         },
         "type": "array"
       },
@@ -19883,32 +19883,32 @@
       "schemaHash": "1277ba3a7f8d8ac87c32098666e636d643b6b12d05eb3929a9f018bcc4aa124d"
     },
     {
-      "id": "[aimux::session::SessionCall]",
-      "output": "_aimux_session_SessionCall_",
+      "id": "[aimux_devtools::session::SessionCall]",
+      "output": "_aimux_devtools_session_SessionCall_",
       "revision": "1",
-      "rustPath": "[aimux::session::SessionCall]",
-      "schemaHash": "c90273a114d4aa9720c6858e57c9654de13a8b14ac982542f0b7f40fd6eacf58"
+      "rustPath": "[aimux_devtools::session::SessionCall]",
+      "schemaHash": "8718761a74dbfc7bb1e783eed50eda456ac3b9a985d99b08350dedfa6af8ad41"
     },
     {
-      "id": "[aimux::session::SessionView]",
-      "output": "_aimux_session_SessionView_",
+      "id": "[aimux_devtools::session::SessionView]",
+      "output": "_aimux_devtools_session_SessionView_",
       "revision": "1",
-      "rustPath": "[aimux::session::SessionView]",
-      "schemaHash": "f83f72266830ee9c9f9d430da0fce8cdc5fb0782bc3b78971e0328e174a3b779"
+      "rustPath": "[aimux_devtools::session::SessionView]",
+      "schemaHash": "aabd58edeb60d99aeaff36923fbfd17e9fc79bfcb63077bb889f536c879cd62c"
     },
     {
-      "id": "[aimux::trace::store::SessionStepStat]",
-      "output": "_aimux_trace_store_SessionStepStat_",
+      "id": "[aimux_devtools::trace::store::SessionStepStat]",
+      "output": "_aimux_devtools_trace_store_SessionStepStat_",
       "revision": "1",
-      "rustPath": "[aimux::trace::store::SessionStepStat]",
-      "schemaHash": "c2719c8766ec411b6fe6e79efd95508d7d56082980442c26d6b71e43328845ca"
+      "rustPath": "[aimux_devtools::trace::store::SessionStepStat]",
+      "schemaHash": "2fd509012be64dfaced22548e41d6a328cb424b81864d422fea1393d223b7339"
     },
     {
-      "id": "[aimux::trace::store::TraceStats]",
-      "output": "_aimux_trace_store_TraceStats_",
+      "id": "[aimux_devtools::trace::store::TraceStats]",
+      "output": "_aimux_devtools_trace_store_TraceStats_",
       "revision": "1",
-      "rustPath": "[aimux::trace::store::TraceStats]",
-      "schemaHash": "85aeffae5a825eb548d9a475e4e4d1e6443841bf5e34c5d39055ede9282b2d12"
+      "rustPath": "[aimux_devtools::trace::store::TraceStats]",
+      "schemaHash": "9a08a270b9921d36bd18b14a0129424a7761503ec42ce73be5427dadbb009eab"
     },
     {
       "id": "[aimux_provider::provider::RuntimeModel]",
@@ -20002,25 +20002,25 @@
       "schemaHash": "6983f0e40bef19c7405fbaed65e3660b20d0a36d3fb1a85fa9ce40ac066b84d2"
     },
     {
-      "id": "aimux::recording::Recording",
+      "id": "aimux_devtools::recording::Recording",
       "output": "Recording",
       "revision": "1",
-      "rustPath": "aimux::recording::Recording",
-      "schemaHash": "f7dbaae6145d63d98ec3abca61a3428ff8abb342f75b6977d7f085e0e0cd1567"
+      "rustPath": "aimux_devtools::recording::Recording",
+      "schemaHash": "e9bab8db2d5b8604b25915e6925e7e23c77148bc11f1356643ec534e97cf8a91"
     },
     {
-      "id": "aimux::trace::record::TraceRecord",
+      "id": "aimux_devtools::trace::record::TraceRecord",
       "output": "TraceRecord",
       "revision": "1",
-      "rustPath": "aimux::trace::record::TraceRecord",
-      "schemaHash": "0d9df27b24f5d527c9150e01dbcec88e6ac693f254c26f406fc295fb0b0e7b3b"
+      "rustPath": "aimux_devtools::trace::record::TraceRecord",
+      "schemaHash": "aac9017ca9181bebc182de9097a5dbf9fd316f50365eb829aa73ec86de88d466"
     },
     {
-      "id": "aimux::trace::store::SessionChainView",
+      "id": "aimux_devtools::trace::store::SessionChainView",
       "output": "SessionChainView",
       "revision": "1",
-      "rustPath": "aimux::trace::store::SessionChainView",
-      "schemaHash": "d723f0057e9484269c2cff64864a7f410781d14d826e4a66f6c4332bb336646f"
+      "rustPath": "aimux_devtools::trace::store::SessionChainView",
+      "schemaHash": "96368beb16102fac910762332aead57a366b89615487c7cc0f8d9bfbc1174425"
     },
     {
       "id": "aimux_ops::envelope::ErrorEnvelope",

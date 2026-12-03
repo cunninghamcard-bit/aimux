@@ -4,12 +4,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use aimux::devtools::Devtools;
 use aimux::generate::{GenerateTextOptions, generate_text, stream_text};
 use aimux::middleware::wrap_language_model;
-use aimux::recording::{Recorder, RingRecorder};
-use aimux::replay::{ReplayOverrides, replay_with_model};
-use aimux::trace::{RingTraceStore, TraceOptions};
+use aimux_devtools::devtools::Devtools;
+use aimux_devtools::recording::{Recorder, RingRecorder};
+use aimux_devtools::replay::{ReplayOverrides, replay_with_model};
+use aimux_devtools::trace::{RingTraceStore, TraceOptions};
 use aimux_provider::error::AiMuxError;
 use aimux_provider::language_model::LanguageModel;
 use aimux_provider::language_model_message::LanguageModelMessage;

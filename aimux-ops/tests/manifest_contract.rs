@@ -943,7 +943,7 @@ fn encoded_positive_dto_vectors_decode_through_rust() {
                 positive_checked += 1;
             }
             "Recording" => {
-                round_trip_json::<aimux::recording::Recording>(&raw_json, &expected, file);
+                round_trip_json::<aimux_devtools::recording::Recording>(&raw_json, &expected, file);
                 positive_checked += 1;
             }
             "ContentPart" | "ContentPartInput" => {
@@ -955,7 +955,7 @@ fn encoded_positive_dto_vectors_decode_through_rust() {
                 positive_checked += 1;
             }
             "TraceRecord" => {
-                round_trip_json::<aimux::trace::TraceRecord>(&raw_json, &expected, file);
+                round_trip_json::<aimux_devtools::trace::TraceRecord>(&raw_json, &expected, file);
                 positive_checked += 1;
             }
             _ => {}

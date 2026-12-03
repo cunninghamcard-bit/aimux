@@ -15,8 +15,8 @@
 
 use aimux::decide::{DecideOptions, decide};
 use aimux::generate::{GenerateTextOptions, generate_text};
-use aimux::recording::{OutcomeStatus, RECORDING_SCHEMA, Recording, RecordingOperation};
-use aimux::replay::{
+use aimux_devtools::recording::{OutcomeStatus, RECORDING_SCHEMA, Recording, RecordingOperation};
+use aimux_devtools::replay::{
     MockDecisionReplayModel, MockReplayModel, replay_decision_with_model, replay_with_model,
 };
 use aimux_provider::error::AiMuxError;

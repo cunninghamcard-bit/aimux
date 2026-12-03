@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use aimux::generate::{GenerateTextOptions, IncludeOptions, stream_text};
 use aimux::middleware::wrap_language_model;
-use aimux::trace::{RingTraceStore, TraceMiddleware, TraceOptions, TraceRecord};
+use aimux_devtools::trace::{RingTraceStore, TraceMiddleware, TraceOptions, TraceRecord};
 use aimux_provider::error::AiMuxError;
 use aimux_provider::language_model::LanguageModel;
 use aimux_provider::options::CallOptions;

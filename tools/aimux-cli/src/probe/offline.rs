@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use aimux::trace::{RingTraceStore, TraceFilter, TraceRecord, TraceSink};
+use aimux_devtools::trace::{RingTraceStore, TraceFilter, TraceRecord, TraceSink};
 
 use crate::report;
 use crate::{Format, OfflineArgs};

@@ -6,9 +6,9 @@ use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use aimux::devtools::{ActiveSessions, Devtools, SessionTracker};
 use aimux::observation::{CallObserver, CallScope, CallTargetRef};
-use aimux::recording::Recorder;
+use aimux_devtools::devtools::{ActiveSessions, Devtools, SessionTracker};
+use aimux_devtools::recording::Recorder;
 
 use crate::dispatch::Target;
 use crate::handle::{HandleRegistry, Owner};

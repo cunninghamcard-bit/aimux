@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the `aimux-devtools` workspace crate containing `devtools`, `recording`,
+  `replay` (including `rebuild_provider` and `rebuild_decision_provider`),
+  `session`, `trace`, and `logging` (`init_logging`, `configure_logging`,
+  `auto_init_from_env`, `logging_initialized`, `requested_logging_level`,
+  `LoggingFrozen`), with a dedicated `crate_devtools` budget rule in
+  `quality/size-budgets.json` and Rules 7–11 in `scripts/check_crate_deps.py`
+  (RFC-0051 / RFC-0044 C6a).
 - Added `aimux::devtools` (`Devtools`, `DevtoolsBuilder`, `SessionTracker`,
   `RecorderObserver`, `ActiveSessions`) and `aimux::trace::TraceMiddleware`
   (`TraceOptions`, `DefaultSession`) as explicit, zero-global observation,
@@ -42,6 +49,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Removed the normal `[dependencies]` edge from `aimux-providers` to `aimux`
+  by moving `provider_response_body_preference` / `scope_response_body_preference`
+  into `aimux-provider-utils::response_handler`, moving `rebuild_provider` /
+  `rebuild_decision_provider` into `aimux-devtools::replay`, moving `mount_recording`
+  and the 5 recording/replay provider tests into `aimux-ops/tests/`, and keeping
+  `aimux` only in `aimux-providers`'s `[dev-dependencies]` until C6b (RFC-0051 /
+  RFC-0044 C6a).
+- Removed `tracing-subscriber` from all 4 core library crates (`aimux-provider`,
+  `aimux-provider-utils`, `aimux`, `aimux-providers`) and removed
+  `post_to_api`'s `auto_init_from_env()` call, moving lazy `AIMUX_LOG*`
+  subscriber initialization to `aimux-ops` dispatch (for non-`runtime.*` ops
+  after parameter validation) and the `aimux-cli`, `aimux-web`, and
+  `aimux-replay` entrypoints (RFC-0051 / RFC-0044 C6a).
 - Unified untrusted URL downloading and hop-by-hop redirect validation into
   `aimux_provider_utils::fetch_untrusted_url` (`download_untrusted_url`,
   `DownloadConnectionPolicy`, `DownloadUserAgentPolicy`,
@@ -55,6 +75,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Extracted `devtools`, `recording`, `replay`, `session`, and `trace` from
+  `aimux` into `aimux-devtools`, extracted `logging` (`init_logging`,
+  `configure_logging`, `auto_init_from_env`, `CaptureWriter`) from
+  `aimux-provider-utils` into `aimux-devtools::logging`, removed
+  `aimux_providers::{replay, rebuild_provider, rebuild_decision_provider, init_logging}`,
+  and removed `aimux::generate::provider_response_body_preference` with no
+  compatibility re-exports (RFC-0051 / RFC-0044 C6a).
 - Removed process-wide recording/session globals (`RECORDER`, `SESSION_STORE`,
   `SESSION_INFERER`, `INFER_ENV_CHECKED`, `AIMUX_SESSION_INFER`), global helpers
   (`recording::{init_recording, detach_recording_if, recorder, attach_legacy_recorder, RecordingOutcomeStream, StreamOutcome, RecordingStreamPart}`,

@@ -3,6 +3,7 @@ members = [
     "aimux-provider",
     "aimux-ops",
     "aimux",
+    "aimux-devtools",
     "aimux-ffi",
     "aimux-provider-utils",
     "aimux-providers",
@@ -95,6 +96,7 @@ jsonschema = { version = "0.50.1", default-features = false }
 # Internal crates
 aimux-provider = { path = "aimux-provider", version = "0.7.0" }
 aimux = { path = "aimux", version = "0.7.0" }
+aimux-devtools = { path = "aimux-devtools", version = "0.7.0" }
 aimux-providers = { path = "aimux-providers", version = "0.7.0" }
 aimux-provider-utils = { path = "aimux-provider-utils", version = "0.7.0" }
 
