@@ -38,7 +38,9 @@ use aimux_provider::types::{
     FinishReason, FinishReasonUnified, InputTokenUsage, OutputTokenUsage, Usage,
 };
 use aimux_provider_utils::message::{ModelMessage, ModelPrompt, UserContent};
-use aimux_provider_utils::{Fetch, FetchError, FetchRequest, FetchResponse, observe_fetch};
+use aimux_provider_utils::{
+    DiagnosticScope, Fetch, FetchError, FetchRequest, FetchResponse, observe_fetch,
+};
 
 fn usage_totals(input: u32, output: u32) -> Usage {
     Usage {
@@ -757,4 +759,115 @@ async fn standalone_recorder_observer_and_session_tracker_compose_via_call_scope
     assert_eq!(ring.completed().len(), 1);
     assert_eq!(store.list_sessions().len(), 1);
     assert!(sess_obs.active_sessions().is_empty());
+}
+
+struct BarrierLanguageModel {
+    provider: &'static str,
+    model_id: &'static str,
+    barrier: Arc<tokio::sync::Barrier>,
+}
+
+#[async_trait]
+impl LanguageModel for BarrierLanguageModel {
+    fn specification_version(&self) -> &'static str {
+        "v4"
+    }
+    fn provider(&self) -> &str {
+        self.provider
+    }
+    fn model_id(&self) -> &str {
+        self.model_id
+    }
+    async fn do_generate(&self, _options: &CallOptions) -> Result<GenerateResult, AiMuxError> {
+        self.barrier.wait().await;
+        run_mock_http(self.model_id).await;
+        Ok(GenerateResult {
+            content: vec![GenerateContent::Text {
+                text: self.model_id.to_owned(),
+                provider_metadata: None,
+            }],
+            finish_reason: FinishReason {
+                unified: FinishReasonUnified::Stop,
+                raw: Some("stop".to_owned()),
+            },
+            usage: usage_totals(3, 4),
+            provider_metadata: None,
+            request: None,
+            response: None,
+            warnings: vec![],
+        })
+    }
+    async fn do_stream(&self, _options: &CallOptions) -> Result<StreamResult, AiMuxError> {
+        Err(AiMuxError::UnsupportedFunctionality("not used".into()))
+    }
+}
+
+#[tokio::test]
+async fn concurrent_calls_under_single_raw_diagnostic_scope_get_distinct_call_ids() {
+    let ring = Arc::new(RingRecorder::new());
+    let store = Arc::new(SessionStore::new());
+    let devtools = Devtools::builder()
+        .recorder(ring.clone())
+        .session_store(store.clone(), true)
+        .build();
+    let raw_outer = DiagnosticScope::without_observers("shared-raw-id");
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let model_a = BarrierLanguageModel {
+        provider: "mock.concurrent",
+        model_id: "m-a",
+        barrier: barrier.clone(),
+    };
+    let model_b = BarrierLanguageModel {
+        provider: "mock.concurrent",
+        model_id: "m-b",
+        barrier,
+    };
+
+    let (res_a, res_b) = DiagnosticScope::scope(
+        Some(raw_outer.clone()),
+        devtools.scope(async {
+            tokio::join!(
+                generate_text(&model_a, "first", GenerateTextOptions::default()),
+                generate_text(&model_b, "second", GenerateTextOptions::default()),
+            )
+        }),
+    )
+    .await;
+    let id_a = res_a.unwrap().final_step().call_id.clone();
+    let id_b = res_b.unwrap().final_step().call_id.clone();
+
+    assert_ne!(
+        id_a, id_b,
+        "concurrent operations under one raw DiagnosticScope must not share a call_id"
+    );
+    assert!(
+        id_a == "shared-raw-id" || id_b == "shared-raw-id",
+        "the first operation to claim the raw DiagnosticScope keeps its call_id"
+    );
+    assert_eq!(ring.pending_count(), 0);
+    assert!(
+        ring.inconsistent_call_ids().is_empty(),
+        "concurrent recordings must not corrupt each other: {:?}",
+        ring.inconsistent_call_ids()
+    );
+    let recs = ring.completed();
+    assert_eq!(recs.len(), 2);
+    assert!(recs.iter().all(|r| r.complete && r.exchanges.len() == 1));
+    assert!(devtools.active_sessions().is_empty());
+
+    // After both concurrent calls close, a subsequent serial call can reclaim the outer call_id.
+    let serial_model = MockLanguageModel::simple("mock.serial", "m-serial");
+    let serial_res = DiagnosticScope::scope(
+        Some(raw_outer),
+        devtools.scope(generate_text(
+            &serial_model,
+            "serial-after-concurrent",
+            GenerateTextOptions::default(),
+        )),
+    )
+    .await
+    .unwrap();
+    assert_eq!(serial_res.final_step().call_id, "shared-raw-id");
+    assert!(ring.inconsistent_call_ids().is_empty());
+    assert!(devtools.active_sessions().is_empty());
 }

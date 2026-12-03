@@ -205,8 +205,10 @@ pub(crate) fn enter_operation(
     } else {
         match DiagnosticScope::current() {
             Some(outer) if outer.operation().is_none() => {
-                let id: Arc<str> = Arc::from(outer.call_id());
-                let s = outer.for_operation(kind.as_str(), model.clone());
+                let s = outer.for_operation_or_fresh(kind.as_str(), model.clone(), || {
+                    Arc::from(new_call_id())
+                });
+                let id: Arc<str> = Arc::from(s.call_id());
                 (s, id)
             }
             Some(outer) => {

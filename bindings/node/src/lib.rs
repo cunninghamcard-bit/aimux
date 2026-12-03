@@ -35,6 +35,16 @@ struct Realm {
     resources: Mutex<Resources>,
 }
 
+fn offload_blocking(work: impl FnOnce() + Send + 'static) {
+    if let Ok(handle) = tokio::runtime::Handle::try_current().or_else(|_| {
+        napi::bindgen_prelude::within_runtime_if_available(tokio::runtime::Handle::try_current)
+    }) {
+        handle.spawn_blocking(work);
+    } else {
+        work();
+    }
+}
+
 impl Realm {
     fn lock(&self) -> std::sync::MutexGuard<'_, Resources> {
         self.resources
@@ -76,11 +86,9 @@ impl Realm {
             drop(resources);
             signal.abort();
             let owner = self.owner;
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn_blocking(move || HandleRegistry::global().release_owner(owner));
-            } else {
-                registry.release_owner(owner);
-            }
+            offload_blocking(move || {
+                HandleRegistry::global().release_owner(owner);
+            });
             return;
         }
         // An operation keeps its start call's cancellation signal until handle.drop.
@@ -184,8 +192,10 @@ impl Runtime {
             if let Some(signal) = signal {
                 signal.abort();
             }
-            if let Some(Entry::Operation(operation)) = entry {
-                operation.consumer_close();
+            match entry {
+                Some(Entry::Operation(operation)) => operation.consumer_close(),
+                Some(Entry::Recorder(recorder)) => offload_blocking(move || drop(recorder)),
+                _ => {}
             }
             Ok(())
         })())

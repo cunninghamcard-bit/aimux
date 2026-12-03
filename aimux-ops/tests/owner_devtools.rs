@@ -698,3 +698,143 @@ async fn release_owner_unbinds_devtools_and_flushes_jsonl_recorder_deterministic
     assert_eq!(lines[0].provider.model_id, "m-jsonl");
     let _ = Arc::new(RingTraceStore::new());
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn in_flight_call_dropping_final_jsonl_recorder_offloads_off_current_thread_worker() {
+    let dir = std::env::temp_dir().join(format!(
+        "aimux-ops-inflight-jsonl-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    struct DirCleanup(std::path::PathBuf);
+    impl Drop for DirCleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = DirCleanup(dir.clone());
+    let owner = Owner::new_node().unwrap();
+    let ctx = Ctx { owner, abort: None };
+
+    let rec_resp = dispatch::call(
+        ctx.clone(),
+        HandleId(0),
+        "recorder.create",
+        json!({
+            "backend": {"type": "jsonl", "directory": dir.to_str().unwrap()},
+            "capturePolicy": "full"
+        }),
+    )
+    .await
+    .unwrap();
+    let rec_handle: HandleId = serde_json::from_value(rec_resp["handle"].clone()).unwrap();
+    dispatch::call(ctx.clone(), rec_handle, "recorder.attach", json!({}))
+        .await
+        .unwrap();
+
+    struct GatedLanguage {
+        entered: Arc<tokio::sync::Notify>,
+        proceed: Arc<tokio::sync::Notify>,
+    }
+    impl LanguageModel for GatedLanguage {
+        fn provider(&self) -> &str {
+            "mock.gated"
+        }
+        fn model_id(&self) -> &str {
+            "m-gated"
+        }
+        fn do_generate<'a, 'b, 'f>(
+            &'a self,
+            _options: &'b CallOptions,
+        ) -> Pin<Box<dyn Future<Output = Result<GenerateResult, AiMuxError>> + Send + 'f>>
+        where
+            'a: 'f,
+            'b: 'f,
+            Self: 'f,
+        {
+            Box::pin(async move {
+                self.entered.notify_one();
+                self.proceed.notified().await;
+                Ok(GenerateResult {
+                    content: vec![GenerateContent::Text {
+                        text: "gated-ok".to_owned(),
+                        provider_metadata: None,
+                    }],
+                    finish_reason: FinishReason {
+                        unified: FinishReasonUnified::Stop,
+                        raw: Some("stop".to_owned()),
+                    },
+                    usage: Usage::default(),
+                    provider_metadata: None,
+                    request: None,
+                    response: None,
+                    warnings: vec![],
+                })
+            })
+        }
+        fn do_stream<'a, 'b, 'f>(
+            &'a self,
+            _options: &'b CallOptions,
+        ) -> Pin<Box<dyn Future<Output = Result<StreamResult, AiMuxError>> + Send + 'f>>
+        where
+            'a: 'f,
+            'b: 'f,
+            Self: 'f,
+        {
+            Box::pin(async { Err(AiMuxError::UnsupportedFunctionality("not used".into())) })
+        }
+    }
+
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let proceed = Arc::new(tokio::sync::Notify::new());
+    let model = HandleRegistry::global()
+        .insert(
+            owner,
+            Entry::Language(Arc::new(GatedLanguage {
+                entered: entered.clone(),
+                proceed: proceed.clone(),
+            })),
+        )
+        .unwrap();
+
+    let call_task = tokio::spawn(dispatch::call(
+        ctx,
+        model,
+        "text.generate",
+        json!({"prompt": "in-flight teardown", "options": {}}),
+    ));
+    entered.notified().await;
+
+    // Release owner while the call is still in flight; the in-flight CallGuard now holds
+    // the final strong Arc<RecorderHandle> and drops it on this current_thread Tokio worker.
+    tokio::task::spawn_blocking(move || HandleRegistry::global().release_owner(owner))
+        .await
+        .unwrap();
+    proceed.notify_one();
+    call_task.await.unwrap().unwrap();
+
+    // Wait briefly for the offloaded JsonlRecorder::drop blocking task to drain and join.
+    let jsonl_path = dir.join("recordings.jsonl");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut lines = Vec::new();
+    while std::time::Instant::now() < deadline {
+        if let Ok(contents) = std::fs::read_to_string(&jsonl_path) {
+            lines = contents
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .filter_map(|l| serde_json::from_str::<Recording>(l).ok())
+                .collect();
+            if !lines.is_empty() {
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].complete);
+    assert_eq!(lines[0].provider.model_id, "m-gated");
+}

@@ -1958,7 +1958,10 @@ impl Recorder for RingRecorder {
         provider: &str,
         model_id: &str,
     ) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let rec = inner.entry_or_init_bounded(call_id);
         rec.input = InputRecord::from_decision_options(options);
         if rec.provider.provider.is_empty() {
@@ -1966,7 +1969,10 @@ impl Recorder for RingRecorder {
         }
     }
     fn record_input(&self, call_id: &str, options: &CallOptions, provider: &str, model_id: &str) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // C4-6 + A3:有界建条目;Input 仅在 provider 仍为空占位时填最小 provider,
         // 避免乱序(Provider 先到)覆盖完整快照。
         let rec = inner.entry_or_init_bounded(call_id);
@@ -1984,7 +1990,10 @@ impl Recorder for RingRecorder {
         provider: &str,
         model_id: &str,
     ) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let rec = inner.entry_or_init_bounded(call_id);
         rec.input = InputRecord::from_call_options_with_settings(options, settings);
         if rec.provider.provider.is_empty() {
@@ -1995,20 +2004,29 @@ impl Recorder for RingRecorder {
     /// RFC-0024 会话归组写入 pending 条目(与 JsonlRecorder 同语义)。
     /// 乱序到达安全:session/step 独立于 input/provider 字段,直接覆盖。
     fn record_session(&self, call_id: &str, session_id: &str, step: u32) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let rec = inner.entry_or_init_bounded(call_id);
         rec.session_id = Some(session_id.to_string());
         rec.step = Some(step);
     }
 
     fn record_provider(&self, call_id: &str, snapshot: &ProviderRecord) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // C4-6:entry_or_init_bounded 兜底建条目,保证乱序 Provider 快照不丢。
         inner.entry_or_init_bounded(call_id).provider = snapshot.clone();
     }
 
     fn record_exchange(&self, call_id: &str, exchange: &HttpExchange) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // C4-7:同 attempt 重复 → 合并并标记 inconsistent。
         let rec = inner.entry_or_init_bounded(call_id);
         if insert_exchange(rec, exchange.clone()) {
@@ -2025,7 +2043,10 @@ impl Recorder for RingRecorder {
         response: &ResponseRecord,
         error: Option<String>,
     ) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // C4-7:要求恰好一个匹配;0 或 >1 → 标记 inconsistent,不静默 patch 第一条。
         let rec = inner.entry_or_init_bounded(call_id);
         if !matches!(
@@ -2038,13 +2059,19 @@ impl Recorder for RingRecorder {
     }
 
     fn record_outcome(&self, call_id: &str, outcome: &OutcomeRecord) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.entry_or_init_bounded(call_id).outcome = outcome.redacted();
         inner.finalize(call_id);
     }
 
     fn record_transport_closed(&self, call_id: &str) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // 同 JSONL writer:已收进 completed 的 call 不再建空占位(#460)。
         if let Some(rec) = inner.pending.get_mut(call_id) {
             rec.transport_closed = true;
@@ -2055,7 +2082,10 @@ impl Recorder for RingRecorder {
     /// 内存模式:把 barrier 已满足的 pending 全部收进 completed(对应
     /// JsonlRecorder 的 write_ready_all),无落盘等待。
     fn flush(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let ids: Vec<String> = inner
             .pending
             .iter()

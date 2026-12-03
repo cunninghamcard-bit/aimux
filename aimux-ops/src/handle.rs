@@ -234,8 +234,10 @@ impl HandleRegistry {
                 operation.consumer_close();
             }
         }
-        drop(removed_devtools);
-        drop(removed);
+        crate::ops::recording::run_blocking_drop(|| {
+            drop(removed_devtools);
+            drop(removed);
+        });
         count
     }
 

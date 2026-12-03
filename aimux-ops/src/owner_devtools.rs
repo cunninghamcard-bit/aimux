@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use aimux::devtools::{ActiveSessions, Devtools, SessionTracker};
@@ -54,9 +55,22 @@ pub(crate) struct RemovedOwnerDevtools {
 #[derive(Default)]
 pub(crate) struct OwnerDevtoolsTable {
     owners: Mutex<HashMap<Owner, OwnerDevtoolsState>>,
+    active_owners: AtomicUsize,
 }
 
 impl OwnerDevtoolsTable {
+    fn sync_active_count(&self, had_cached: bool, has_cached: bool) {
+        match (had_cached, has_cached) {
+            (false, true) => {
+                self.active_owners.fetch_add(1, Ordering::AcqRel);
+            }
+            (true, false) => {
+                self.active_owners.fetch_sub(1, Ordering::AcqRel);
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn attach_recorder(
         &self,
         owner: Owner,
@@ -64,9 +78,11 @@ impl OwnerDevtoolsTable {
     ) -> (Option<Arc<dyn Recorder>>, Option<Devtools>) {
         let mut owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
         let state = owners.entry(owner).or_insert_with(OwnerDevtoolsState::new);
+        let had_cached = state.cached.is_some();
         let previous_recorder = state.recorder.replace(recorder);
         let previous_cached = state.cached.take();
         state.rebuild();
+        self.sync_active_count(had_cached, state.cached.is_some());
         (previous_recorder, previous_cached)
     }
 
@@ -86,9 +102,11 @@ impl OwnerDevtoolsTable {
         {
             return (None, None);
         }
+        let had_cached = state.cached.is_some();
         let removed = state.recorder.take();
         let previous_cached = state.cached.take();
         state.rebuild();
+        self.sync_active_count(had_cached, state.cached.is_some());
         (removed, previous_cached)
     }
 
@@ -99,9 +117,11 @@ impl OwnerDevtoolsTable {
     ) -> (Option<Arc<SessionTracker>>, Option<Devtools>) {
         let mut owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
         let state = owners.entry(owner).or_insert_with(OwnerDevtoolsState::new);
+        let had_cached = state.cached.is_some();
         let previous_session = state.session.replace(tracker);
         let previous_cached = state.cached.take();
         state.rebuild();
+        self.sync_active_count(had_cached, state.cached.is_some());
         (previous_session, previous_cached)
     }
 
@@ -115,6 +135,9 @@ impl OwnerDevtoolsTable {
     }
 
     pub(crate) fn observer(&self, owner: Owner) -> Option<Arc<dyn CallObserver>> {
+        if self.active_owners.load(Ordering::Acquire) == 0 {
+            return None;
+        }
         let owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
         owners
             .get(&owner)
@@ -134,10 +157,13 @@ impl OwnerDevtoolsTable {
 
     pub(crate) fn remove_owner(&self, owner: Owner) -> Option<RemovedOwnerDevtools> {
         let mut owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
-        owners.remove(&owner).map(|state| RemovedOwnerDevtools {
-            _recorder: state.recorder,
-            _session: state.session,
-            _cached: state.cached,
+        owners.remove(&owner).map(|state| {
+            self.sync_active_count(state.cached.is_some(), false);
+            RemovedOwnerDevtools {
+                _recorder: state.recorder,
+                _session: state.session,
+                _cached: state.cached,
+            }
         })
     }
 }

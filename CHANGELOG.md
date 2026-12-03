@@ -17,9 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added per-`Owner` `OwnerDevtools` in `aimux-ops` on `HandleRegistry`, closing
   RFC-0039 Gap G-a with owner-isolated recorder, session-store, and inference
   capture, shared `ActiveSessions` wiring for `middleware.create { kind: "trace" }`,
-  single-source `CallTargetRef` injection, blocking-safe recorder drop offload,
-  and deterministic cleanup on `HandleRegistry::release_owner` (RFC-0051 /
-  RFC-0044 C5b).
+  single-source `CallTargetRef` injection, blocking-safe `JsonlRecorder` drop
+  offload across `handle.drop`, `recorder.attach`/`stop`, Node
+  `drop_handle`/`remember`, and in-flight async call teardown on Tokio worker
+  threads, plus deterministic cleanup on `HandleRegistry::release_owner`
+  (RFC-0051 / RFC-0044 C5b).
 - Added explicit call-layer observation in `aimux::observation` (`CallObserver`,
   `CallScope`, `CallTargetRef`, `OperationKind`, `CallStartEvent`, `CallInput`,
   `CallInputEvent`, `ModelCallEvent`, `CallOutcome`, `CallFinishEvent`) wired

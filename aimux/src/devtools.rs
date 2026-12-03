@@ -478,6 +478,7 @@ impl Devtools {
     }
 
     /// Flushes the attached recorder, if any, ignoring I/O errors.
+    /// Trace sinks passed to [`Self::trace_middleware`] are flushed by their owner.
     pub fn flush(&self) {
         if let Some(recorder) = self.recorder() {
             recorder.flush();
@@ -485,6 +486,7 @@ impl Devtools {
     }
 
     /// Flushes the attached recorder, returning any [`RecordingError`].
+    /// Trace sinks passed to [`Self::trace_middleware`] are flushed by their owner.
     ///
     /// # Errors
     ///

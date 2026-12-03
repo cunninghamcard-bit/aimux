@@ -176,7 +176,10 @@ impl<'a> Dispatcher<'a> {
             match self.registry.remove(ctx.owner, handle) {
                 Some(Entry::Operation(operation)) => operation.consumer_close(),
                 Some(Entry::Recorder(recorder)) => {
-                    let _ = tokio::task::spawn_blocking(move || drop(recorder)).await;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::ops::recording::run_blocking_drop(|| drop(recorder));
+                    })
+                    .await;
                 }
                 _ => {}
             }
