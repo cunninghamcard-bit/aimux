@@ -46,6 +46,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Removed `[dev-dependencies] aimux` and `tokio/test-util` from `aimux-providers`
+  by refactoring 13 pure protocol test files to call `aimux-provider` traits
+  directly, moving cross-layer `aimux` integration tests and
+  `examples/perf_data_plane.rs` into `aimux-ops` (switching the moved
+  `FetchResponse` helpers to `http = "1"` without adding `reqwest` to
+  `aimux-ops` dev-dependencies and adding `"examples/**"` to `aimux-ops`
+  `package.exclude`), deleting `ALLOW_PROVIDERS_DEV_DEP_ON_AIMUX` in
+  `scripts/check_crate_deps.py` so Rule 9 permanently rejects any
+  `aimux-providers` normal/dev/build or transitive dependency on `aimux` or
+  `aimux-devtools`, and removing `aimux` from `aimux-providers`'s publish wait
+  dependencies in `.github/workflows/release.yml` (RFC-0051 / RFC-0044 C6b).
 - Removed the normal `[dependencies]` edge from `aimux-providers` to `aimux`
   by moving `provider_response_body_preference` / `scope_response_body_preference`
   into `aimux-provider-utils::response_handler`, moving `rebuild_provider` /

@@ -7,7 +7,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_crate_deps  # noqa: E402
@@ -481,38 +480,75 @@ class CheckCrateDepsTests(unittest.TestCase):
         errors = check_crate_deps.check_metadata(missing)
         self.assertTrue(any("`aimux-devtools`" in e for e in errors), errors)
 
-    def test_rule9_providers_dep_restrictions_and_c6b_toggle(self) -> None:
-        normal_aimux = _make_metadata(
-            providers_deps=[{"name": "aimux", "kind": None, "features": []}],
-            providers_resolve_deps=[{"pkg": "aimux 0.7.0", "dep_kinds": [{"kind": None}]}],
-        )
-        errors = check_crate_deps.check_metadata(normal_aimux)
-        self.assertTrue(any("aimux-providers" in e and "`aimux`" in e for e in errors), errors)
+    def test_rule9_restricts_aimux_providers_internal_deps(self) -> None:
+        self.assertFalse(hasattr(check_crate_deps, "ALLOW_PROVIDERS_DEV_DEP_ON_AIMUX"))
 
-        dev_devtools = _make_metadata(
-            providers_deps=[{"name": "aimux-devtools", "kind": "dev", "features": []}],
-            providers_resolve_deps=[
-                {"pkg": "aimux-devtools 0.7.0", "dep_kinds": [{"kind": "dev"}]}
-            ],
-        )
-        errors = check_crate_deps.check_metadata(dev_devtools)
-        self.assertTrue(
-            any("aimux-providers" in e and "`aimux-devtools`" in e for e in errors),
-            errors,
-        )
-
-        dev_aimux = _make_metadata(
+        clean_with_self_dev = _make_metadata(
             providers_deps=[
+                {"name": "aimux-provider", "kind": None, "features": []},
+                {"name": "aimux-provider-utils", "kind": None, "features": []},
                 {"name": "aimux-providers", "kind": "dev", "features": ["test-support"]},
-                {"name": "aimux", "kind": "dev", "features": []},
             ],
-            providers_resolve_deps=[{"pkg": "aimux 0.7.0", "dep_kinds": [{"kind": "dev"}]}],
         )
-        self.assertEqual(check_crate_deps.check_metadata(dev_aimux), [])
-        with mock.patch.object(check_crate_deps, "ALLOW_PROVIDERS_DEV_DEP_ON_AIMUX", False):
-            errors = check_crate_deps.check_metadata(dev_aimux)
+        self.assertEqual(check_crate_deps.check_metadata(clean_with_self_dev), [])
+
+        for kind, expected_label in [
+            (None, "normal dependency"),
+            ("dev", "dev dependency"),
+            ("build", "build dependency"),
+        ]:
+            meta = _make_metadata(
+                providers_deps=[
+                    {"name": "aimux-providers", "kind": "dev", "features": ["test-support"]},
+                    {"name": "aimux", "kind": kind, "features": []},
+                ],
+                providers_resolve_deps=[{"pkg": "aimux 0.7.0", "dep_kinds": [{"kind": kind}]}],
+            )
+            errors = check_crate_deps.check_metadata(meta)
             self.assertTrue(
-                any("aimux-providers" in e and "`aimux`" in e for e in errors),
+                any("aimux-providers" in e and "`aimux`" in e and expected_label in e for e in errors),
+                errors,
+            )
+
+        for forbidden_dep, kind in [("aimux-devtools", "dev"), ("aimux-devtools", "build")]:
+            meta = _make_metadata(
+                providers_deps=[{"name": forbidden_dep, "kind": kind, "features": []}],
+                providers_resolve_deps=[
+                    {"pkg": f"{forbidden_dep} 0.7.0", "dep_kinds": [{"kind": kind}]}
+                ],
+            )
+            errors = check_crate_deps.check_metadata(meta)
+            self.assertTrue(
+                any("aimux-providers" in e and f"`{forbidden_dep}`" in e for e in errors),
+                errors,
+            )
+
+        for target_id, target_name, edge_kind in [
+            ("aimux 0.7.0", "aimux", "dev"),
+            ("aimux-devtools 0.7.0", "aimux-devtools", None),
+        ]:
+            transitive = _make_metadata(
+                providers_deps=[
+                    {"name": "aimux-provider", "kind": None, "features": []},
+                    {"name": "aimux-provider-utils", "kind": None, "features": []},
+                    {"name": "helper", "kind": edge_kind, "features": []},
+                ],
+                providers_resolve_deps=[
+                    {"pkg": "aimux-provider 0.7.0", "dep_kinds": [{"kind": None}]},
+                    {"pkg": "aimux-provider-utils 0.7.0", "dep_kinds": [{"kind": None}]},
+                    {"pkg": "helper 1.0.0", "dep_kinds": [{"kind": edge_kind}]},
+                ],
+                extra_packages=[{"id": "helper 1.0.0", "name": "helper", "dependencies": []}],
+                extra_nodes=[
+                    {
+                        "id": "helper 1.0.0",
+                        "deps": [{"pkg": target_id, "dep_kinds": [{"kind": None}]}],
+                    }
+                ],
+            )
+            errors = check_crate_deps.check_metadata(transitive)
+            self.assertTrue(
+                any("aimux-providers transitive" in e and f"`{target_name}`" in e for e in errors),
                 errors,
             )
 
@@ -528,6 +564,11 @@ class CheckCrateDepsTests(unittest.TestCase):
             any("aimux-providers" in e and "`aimux-ops`" in e for e in errors),
             errors,
         )
+
+        missing = _make_metadata()
+        missing["workspace_members"].remove("aimux-providers 0.7.0")
+        errors = check_crate_deps.check_metadata(missing)
+        self.assertTrue(any("`aimux-providers`" in e for e in errors), errors)
 
     def test_rule10_rejects_tracing_subscriber_in_all_four_core_crates(self) -> None:
         ts_pkg = {"id": "tracing-subscriber 0.3.0", "name": "tracing-subscriber", "dependencies": []}

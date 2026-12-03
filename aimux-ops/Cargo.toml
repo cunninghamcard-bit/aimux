@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 description = "Transport-independent operation dispatch for aimux bindings"
 exclude = [
+    "examples/**",
     "tests/**",
     "src/**/tests/**",
     "src/**/tests.rs",
@@ -41,8 +42,14 @@ required-features = ["runtime-manifest"]
 workspace = true
 
 [dev-dependencies]
+aimux-providers = { workspace = true, features = ["test-support"] }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+http = "1"
 indexmap = { workspace = true }
 jsonschema = { workspace = true }
 serial_test = { workspace = true }
+# `test-util`: paused-clock tests in `slow_image_generation_test.rs` (#527).
+tokio = { workspace = true, features = ["test-util"] }
 url = { workspace = true }
 wiremock = "0.6"
