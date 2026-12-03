@@ -150,7 +150,7 @@ pub enum Entry {
     Middleware(Arc<Middleware>),
     TraceStore(Arc<aimux::trace::RingTraceStore>),
     Recorder(Arc<dyn aimux::recording::Recorder>),
-    SessionStore(Arc<aimux::session::SessionStore>),
+    SessionStore(Arc<aimux::devtools::SessionTracker>),
     ReplaySession(Arc<aimux::replay::MockReplayModel>),
 }
 
@@ -188,6 +188,7 @@ impl Entry {
 #[derive(Default)]
 pub struct HandleRegistry {
     entries: Mutex<HashMap<u64, (Owner, Entry)>>,
+    devtools: crate::owner_devtools::OwnerDevtoolsTable,
 }
 
 // Even separate registry instances allocate from the same process-wide sequence.
@@ -210,8 +211,10 @@ impl Owner {
 static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 
 impl HandleRegistry {
-    /// Remove all owned entries before signalling operations or dropping resources.
+    /// Remove all owned entries and per-owner devtools bindings before
+    /// signalling operations or dropping resources.
     pub fn release_owner(&self, owner: Owner) -> usize {
+        let removed_devtools = self.devtools.remove_owner(owner);
         let removed = {
             let mut entries = self
                 .entries
@@ -231,8 +234,68 @@ impl HandleRegistry {
                 operation.consumer_close();
             }
         }
+        drop(removed_devtools);
         drop(removed);
         count
+    }
+
+    /// Returns the recorder currently attached to `owner`, if any.
+    #[must_use]
+    pub fn owner_recorder(&self, owner: Owner) -> Option<Arc<dyn aimux::recording::Recorder>> {
+        self.devtools.recorder(owner)
+    }
+
+    /// Returns the session tracker currently attached to `owner`, if any.
+    #[must_use]
+    pub fn owner_session_tracker(
+        &self,
+        owner: Owner,
+    ) -> Option<Arc<aimux::devtools::SessionTracker>> {
+        self.devtools.session_tracker(owner)
+    }
+
+    pub(crate) fn attach_recorder(
+        &self,
+        owner: Owner,
+        recorder: Arc<dyn aimux::recording::Recorder>,
+    ) -> (
+        Option<Arc<dyn aimux::recording::Recorder>>,
+        Option<aimux::devtools::Devtools>,
+    ) {
+        self.devtools.attach_recorder(owner, recorder)
+    }
+
+    pub(crate) fn detach_recorder_if(
+        &self,
+        owner: Owner,
+        expected: &Arc<dyn aimux::recording::Recorder>,
+    ) -> (
+        Option<Arc<dyn aimux::recording::Recorder>>,
+        Option<aimux::devtools::Devtools>,
+    ) {
+        self.devtools.detach_recorder_if(owner, expected)
+    }
+
+    pub(crate) fn attach_session(
+        &self,
+        owner: Owner,
+        tracker: Arc<aimux::devtools::SessionTracker>,
+    ) -> (
+        Option<Arc<aimux::devtools::SessionTracker>>,
+        Option<aimux::devtools::Devtools>,
+    ) {
+        self.devtools.attach_session(owner, tracker)
+    }
+
+    pub(crate) fn owner_active_sessions(&self, owner: Owner) -> aimux::devtools::ActiveSessions {
+        self.devtools.active_sessions(owner)
+    }
+
+    pub(crate) fn owner_observer(
+        &self,
+        owner: Owner,
+    ) -> Option<Arc<dyn aimux::observation::CallObserver>> {
+        self.devtools.observer(owner)
     }
 
     #[must_use]

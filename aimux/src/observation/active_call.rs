@@ -77,7 +77,6 @@ impl Drop for CallGuard {
 pub(crate) struct ActiveCall {
     guard: CallGuard,
     inner_call_scope: Option<CallScope>,
-    silenced: bool,
 }
 
 impl ActiveCall {
@@ -87,10 +86,6 @@ impl ActiveCall {
 
     pub(crate) fn is_active(&self) -> bool {
         !self.guard.observers.is_empty()
-    }
-
-    pub(crate) fn is_silenced(&self) -> bool {
-        self.silenced
     }
 
     pub(crate) fn has_fetch_observers(&self) -> bool {
@@ -110,12 +105,6 @@ impl ActiveCall {
 
     pub(crate) fn inner_call_scope(&self) -> Option<CallScope> {
         self.inner_call_scope.clone()
-    }
-
-    pub(crate) fn attach_operation_fetch_observer(&mut self, observer: Arc<dyn FetchObserver>) {
-        if let Some(scope) = self.guard.scope.take() {
-            self.guard.scope = Some(scope.with_operation_observers(&[observer]));
-        }
     }
 
     pub(crate) fn emit_input(&self, input: CallInput<'_>) {
@@ -285,7 +274,6 @@ pub(crate) fn enter_operation(
             finished: !has_call_observers,
         },
         inner_call_scope,
-        silenced,
     }
 }
 

@@ -243,7 +243,6 @@ pub fn generate_manifest() -> (Box<str>, String) {
         "types": types,
         "typeDefs": type_defs,
         "registeredGaps": [
-            "G-a: recording/session/infer state remains process-wide",
             "G-b: recording schema migration belongs to RFC-0041",
             "G-c: replay transport capabilities and credential creation are future",
             "G-e: per-asset platform install verification is not claimed"
@@ -457,7 +456,7 @@ mod tests {
         let value = manifest();
         assert_eq!(
             manifest_digest(),
-            "0a33bebccee1f424e79436b6e2917d10861f4cc333a78ec6ef9ef76b6f050e4a",
+            "8e4b5ab39a02176e351430aac326ab84408f51d2f5bf33d2f0399ec791c98f7c",
         );
         assert_eq!(value["abiVersion"], 65536);
         assert_eq!(value["opsVersion"], "1.0");

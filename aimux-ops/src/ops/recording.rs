@@ -1,5 +1,5 @@
-//! Recorder operations. The registry keeps the core `Arc<dyn Recorder>` payload.
-//! Recorder/session capture remains process-wide (registered gap G-a).
+//! Recorder operations. The registry keeps the core `Arc<dyn Recorder>` payload
+//! and scopes recorder attachment per [`crate::handle::Owner`].
 //!
 //! Creation requires `{"backend":{"type":"ring","capacity":2048},
 //! "capturePolicy":"full"}` or a `jsonl` backend with `directory`.
@@ -146,6 +146,18 @@ impl Recorder for RecorderHandle {
         self.recorder().record_input(id, options, provider, model);
     }
 
+    fn record_input_with_settings(
+        &self,
+        id: &str,
+        options: &CallOptions,
+        settings: &aimux::operation::OperationSettings,
+        provider: &str,
+        model: &str,
+    ) {
+        self.recorder()
+            .record_input_with_settings(id, options, settings, provider, model);
+    }
+
     fn record_decision_input(
         &self,
         id: &str,
@@ -285,24 +297,26 @@ fn create(ctx: Ctx, _target: Target, value: Params<'_>) -> CallFuture<'_> {
     })
 }
 
-fn attach(_ctx: Ctx, target: Target, value: Params<'_>) -> CallFuture<'_> {
+fn attach(ctx: Ctx, target: Target, value: Params<'_>) -> CallFuture<'_> {
     Box::pin(async move {
         let _: EmptyParams = params(value)?;
         let recorder = recorder_entry(target)?;
         blocking(move || {
-            recording::init_recording(Some(recorder));
+            let previous = HandleRegistry::global().attach_recorder(ctx.owner, recorder);
+            drop(previous);
             result(())
         })
         .await
     })
 }
 
-fn stop(_ctx: Ctx, target: Target, value: Params<'_>) -> CallFuture<'_> {
+fn stop(ctx: Ctx, target: Target, value: Params<'_>) -> CallFuture<'_> {
     Box::pin(async move {
         let _: EmptyParams = params(value)?;
         let recorder = recorder_entry(target)?;
         blocking(move || {
-            drop(recording::detach_recording_if(&recorder));
+            let detached = HandleRegistry::global().detach_recorder_if(ctx.owner, &recorder);
+            drop(detached);
             result(())
         })
         .await
@@ -379,9 +393,8 @@ pub(crate) static OPS: &[OpDescriptor] = &[
         TypeRef::of::<RecorderHandleResult>(),
         true,
         &[
-            "aimux_init_recording",
-            "aimux_init_recording_ring",
-            "aimux_init_recording_ring_default",
+            "aimux::recording::RingRecorder",
+            "aimux::recording::JsonlRecorder",
         ],
     ),
     descriptor(
@@ -390,7 +403,7 @@ pub(crate) static OPS: &[OpDescriptor] = &[
         TypeRef::of::<EmptyParams>(),
         TypeRef::of::<()>(),
         true,
-        &["aimux_init_recording"],
+        &["aimux::devtools::RecorderObserver"],
     ),
     descriptor(
         "recorder.stop",
@@ -476,13 +489,6 @@ mod tests {
             },
         );
         recorder.record_transport_closed(id);
-    }
-
-    fn context() -> Ctx {
-        Ctx {
-            owner: crate::handle::Owner::CProcess,
-            abort: None,
-        }
     }
 
     #[test]
@@ -674,41 +680,46 @@ mod tests {
 
     #[tokio::test]
     async fn attach_is_explicit_and_stop_only_detaches_its_own_recorder() {
+        let owner = crate::handle::Owner::new_node().unwrap();
+        let owner_ctx = || Ctx { owner, abort: None };
         let first = ring();
         let second = ring();
         {
             attach(
-                context(),
+                owner_ctx(),
                 Target::Handle(Entry::Recorder(first.clone())),
                 json!({}).into(),
             )
             .await
             .unwrap();
-            let snapshot = recording::recorder().unwrap();
+            let snapshot = HandleRegistry::global().owner_recorder(owner).unwrap();
             attach(
-                context(),
+                owner_ctx(),
                 Target::Handle(Entry::Recorder(second.clone())),
                 json!({}).into(),
             )
             .await
             .unwrap();
             stop(
-                context(),
+                owner_ctx(),
                 Target::Handle(Entry::Recorder(first)),
                 json!({}).into(),
             )
             .await
             .unwrap();
             let second_trait: Arc<dyn Recorder> = second.clone();
-            assert!(Arc::ptr_eq(&recording::recorder().unwrap(), &second_trait));
+            assert!(Arc::ptr_eq(
+                &HandleRegistry::global().owner_recorder(owner).unwrap(),
+                &second_trait
+            ));
             stop(
-                context(),
+                owner_ctx(),
                 Target::Handle(Entry::Recorder(second.clone())),
                 json!({}).into(),
             )
             .await
             .unwrap();
-            assert!(recording::recorder().is_none());
+            assert!(HandleRegistry::global().owner_recorder(owner).is_none());
             assert!(!Arc::ptr_eq(&snapshot, &second_trait));
             record(&second, "after-stop");
             assert_eq!(
@@ -718,7 +729,7 @@ mod tests {
             assert_eq!(
                 parse_result(
                     stats(
-                        context(),
+                        owner_ctx(),
                         Target::Handle(Entry::Recorder(second.clone())),
                         json!({}).into()
                     )
@@ -729,7 +740,7 @@ mod tests {
             );
             assert!(
                 export(
-                    context(),
+                    owner_ctx(),
                     Target::Handle(Entry::Recorder(second)),
                     json!({"extra": true}).into()
                 )
@@ -737,5 +748,6 @@ mod tests {
                 .is_err()
             );
         }
+        HandleRegistry::global().release_owner(owner);
     }
 }

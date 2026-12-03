@@ -27,62 +27,63 @@ const RECORD_BODY_CAP: usize = 1 << 20;
 /// Adapts any [`Recorder`] into a leaf [`FetchObserver`].
 pub struct RecorderFetchObserver {
     recorder: Arc<dyn Recorder>,
-    filter_call_id: Option<Arc<str>>,
     state: Mutex<ObserverState>,
 }
 
 impl RecorderFetchObserver {
-    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn new(recorder: Arc<dyn Recorder>) -> Self {
         Self {
             recorder,
-            filter_call_id: None,
             state: Mutex::new(ObserverState::default()),
         }
     }
 
-    #[must_use]
-    pub(crate) fn for_call(call_id: impl Into<Arc<str>>, recorder: Arc<dyn Recorder>) -> Self {
-        Self {
-            recorder,
-            filter_call_id: Some(call_id.into()),
-            state: Mutex::new(ObserverState::default()),
-        }
+    /// Removes per-call attempt-mapping state once the call's transport scope closes.
+    pub(crate) fn clear_call(&self, call_id: &str) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.calls.remove(call_id);
+        state
+            .in_flight
+            .retain(|(in_flight_call_id, _, _, _), _| in_flight_call_id != call_id);
     }
 
     fn accepts(&self, meta: &ExchangeMeta) -> bool {
         meta.phase == ExchangePhase::Model
-            && self
-                .filter_call_id
+            && meta
+                .operation
                 .as_deref()
-                .is_none_or(|expected| expected == meta.call_id.as_ref())
+                .is_none_or(|op| matches!(op, "language-model" | "decision"))
     }
 }
 
 #[derive(Default)]
+struct CallFetchState {
+    next_attempt: u32,
+    attempt_ids: HashMap<(u64, u32), u32>,
+}
+
+#[derive(Default)]
 struct ObserverState {
-    /// Maps `(call_id, seq, attempt)` to a call-unique schema-2 `attempt`
-    /// number so concurrent composite children never collide on schema 2's
+    /// Per-call mapping from `(seq, attempt)` to call-unique schema-2 `attempt`
+    /// numbers so concurrent composite children never collide on schema 2's
     /// `(attempt, exchange_index)` key.
-    attempt_ids: HashMap<(String, u64, u32), u32>,
-    next_attempt_by_call: HashMap<String, u32>,
+    calls: HashMap<String, CallFetchState>,
     in_flight: HashMap<(String, u64, u32, u32), ActiveExchange>,
 }
 
 impl ObserverState {
     fn schema2_attempt(&mut self, call_id: &str, seq: u64, attempt: u32) -> u32 {
-        let key = (call_id.to_owned(), seq, attempt);
-        if let Some(&mapped) = self.attempt_ids.get(&key) {
+        let call_state = self.calls.entry(call_id.to_owned()).or_default();
+        if let Some(&mapped) = call_state.attempt_ids.get(&(seq, attempt)) {
             return mapped;
         }
-        let next = self
-            .next_attempt_by_call
-            .entry(call_id.to_owned())
-            .or_insert(0);
-        *next += 1;
-        let allocated = *next;
-        self.attempt_ids.insert(key, allocated);
+        call_state.next_attempt += 1;
+        let allocated = call_state.next_attempt;
+        call_state.attempt_ids.insert((seq, attempt), allocated);
         allocated
     }
 }
@@ -267,7 +268,6 @@ impl FetchObserver for RecorderFetchObserver {
                 },
                 error,
             );
-            self.recorder.record_transport_closed(&meta.call_id);
         } else {
             let error = match terminal {
                 FetchExchangeTerminal::Error { message, .. } => message.clone(),
@@ -290,7 +290,6 @@ impl FetchObserver for RecorderFetchObserver {
                     finalized: true,
                 },
             );
-            self.recorder.record_transport_closed(&meta.call_id);
         }
     }
 }

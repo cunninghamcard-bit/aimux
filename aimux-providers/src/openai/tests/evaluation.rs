@@ -273,10 +273,6 @@ async fn rejects_a_refusal_instead_of_returning_partial_answers() {
 // ── Older ports (previously `tests/openai_decision_test.rs`) ──
 //
 // Official-contract tests against a local HTTP server; no live API access.
-//
-// Two cases install the process-wide recorder (`recording::init_recording`),
-// which records every `decide` call in the binary while it is installed, so
-// every case that calls `decide` shares the `recording` key.
 
 mod older_decision {
     use std::collections::HashMap;
@@ -288,14 +284,14 @@ mod older_decision {
     use crate::PresetSettings;
     use crate::openai::{OpenAIProvider, OpenAIProviderSettings, create_openai};
     use aimux::decide::{DecideOptions, DecideUsage, decide};
-    use aimux::recording::{self, RingRecorder};
+    use aimux::devtools::Devtools;
+    use aimux::recording::RingRecorder;
     use aimux::replay::{MockDecisionReplayModel, replay_decision_with_model};
     use aimux_provider::decision_model::*;
     use aimux_provider::shared::SharedProviderOptions;
     use aimux_provider::{AiMuxError, Provider};
     use indexmap::IndexMap;
     use serde_json::{Value, json};
-    use serial_test::serial;
     use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -360,7 +356,6 @@ mod older_decision {
     }
 
     #[tokio::test]
-    #[serial(recording)]
     async fn native_wire_maps_all_questions_to_v4_answers() {
         let server = MockServer::start().await;
         let mut expected = fixture()["request"].clone();
@@ -443,7 +438,6 @@ mod older_decision {
     /// src/decide/validate-decision.ts:197-202`): a refused question fails the
     /// call, with the exchange's HTTP context.
     #[tokio::test]
-    #[serial(recording)]
     async fn a_refused_question_fails_the_decision() {
         let server = MockServer::start().await;
         let mut response = fixture()["response"].clone();
@@ -468,7 +462,6 @@ mod older_decision {
     }
 
     #[tokio::test]
-    #[serial(recording)]
     async fn response_order_and_usage_metadata_do_not_discard_answers() {
         for usage in [
             Value::Null,
@@ -497,7 +490,6 @@ mod older_decision {
     }
 
     #[tokio::test]
-    #[serial(recording)]
     async fn json_state_is_sent_as_text_evidence() {
         let server = MockServer::start().await;
         mount(&server, fixture()["response"].clone()).await;
@@ -518,7 +510,6 @@ mod older_decision {
     }
 
     #[tokio::test]
-    #[serial(recording)]
     async fn malformed_answers_fail_with_http_context() {
         let mut cases = Vec::new();
         for (pointer, value) in [
@@ -567,7 +558,6 @@ mod older_decision {
     }
 
     #[tokio::test]
-    #[serial(recording)]
     async fn unsupported_native_fields_and_limits_fail_before_http() {
         let server = MockServer::start().await;
         let mut cases = Vec::new();
@@ -610,7 +600,6 @@ mod older_decision {
     }
 
     #[tokio::test]
-    #[serial(recording)]
     async fn retry_and_standard_provider_errors_use_the_shared_transport() {
         let server = MockServer::start().await;
         let attempts = Arc::new(AtomicUsize::new(0));
@@ -702,7 +691,6 @@ mod older_decision {
     /// model decides through the Responses model as `"{name}.evaluation"`, with
     /// the structured output named `evaluation` (`src/openai-evaluation.test.ts:77`).
     #[tokio::test]
-    #[serial(recording)]
     async fn evaluation_model_decides_through_the_responses_api() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -751,23 +739,16 @@ mod older_decision {
         assert_eq!(body["text"]["format"]["name"], "evaluation");
     }
 
-    struct StopRecording;
-    impl Drop for StopRecording {
-        fn drop(&mut self) {
-            recording::init_recording(None);
-        }
-    }
-
     #[tokio::test]
-    #[serial(recording)]
     async fn unified_recording_replays_and_rebuilds_from_the_registered_provider() {
         let server = MockServer::start().await;
         mount(&server, fixture()["response"].clone()).await;
         let recorder = Arc::new(RingRecorder::new());
-        recording::init_recording(Some(recorder.clone()));
-        let _stop = StopRecording;
-        let result = decide(model(&server).as_ref(), options()).await.unwrap();
-        recording::init_recording(None);
+        let devtools = Devtools::builder().recorder(recorder.clone()).build();
+        let result = devtools
+            .scope(decide(model(&server).as_ref(), options()))
+            .await
+            .unwrap();
         let records = recorder.completed();
         assert_eq!(records.len(), 1);
         assert!(records[0].complete);
@@ -808,7 +789,6 @@ mod older_decision {
     }
 
     #[tokio::test]
-    #[serial(recording)]
     async fn images_typed_choices_and_score_descriptions_roundtrip_and_key_replay() {
         let contract: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -823,12 +803,11 @@ mod older_decision {
             .await;
         let request: DecideOptions = serde_json::from_value(contract["options"].clone()).unwrap();
         let recorder = Arc::new(RingRecorder::new());
-        recording::init_recording(Some(recorder.clone()));
-        let _stop = StopRecording;
-        let result = decide(model(&server).as_ref(), request.clone())
+        let devtools = Devtools::builder().recorder(recorder.clone()).build();
+        let result = devtools
+            .scope(decide(model(&server).as_ref(), request.clone()))
             .await
             .unwrap();
-        recording::init_recording(None);
         assert_eq!(
             result.answers["choice"],
             DecisionAnswer::Choice {
@@ -876,7 +855,6 @@ mod older_decision {
     }
 
     #[tokio::test]
-    #[serial(recording)]
     async fn malformed_image_answers_bound_error_context_but_preserve_wire_and_response_evidence() {
         use base64::Engine;
 
@@ -921,7 +899,6 @@ mod older_decision {
     }
 
     #[tokio::test]
-    #[serial(recording)]
     async fn bad_media_and_duplicate_native_values_are_rejected_before_http() {
         let contract: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),

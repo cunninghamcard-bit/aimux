@@ -71,9 +71,16 @@ impl Realm {
         let mut resources = self.lock();
         if resources.closed {
             // A call that finished after cleanup may have created handles.
+            // Offload release_owner so dropping a final JsonlRecorder Arc never
+            // blocks a Tokio worker thread.
             drop(resources);
             signal.abort();
-            registry.release_owner(self.owner);
+            let owner = self.owner;
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn_blocking(move || HandleRegistry::global().release_owner(owner));
+            } else {
+                registry.release_owner(owner);
+            }
             return;
         }
         // An operation keeps its start call's cancellation signal until handle.drop.

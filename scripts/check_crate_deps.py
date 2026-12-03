@@ -20,6 +20,10 @@ Checks (C0 + C2 + C3 + C4 + C7 baseline, extended as later RFC-0044 steps land):
      `aimux_provider` or `aimux_provider_utils` items.
   7. RFC-0044 §8 item 3 invariant: neither `aimux_core` nor `aimux-core`
      appears anywhere outside explicitly allowlisted historical records.
+  8. RFC-0051 C5b invariant: `aimux/src` contains no process-global devtools
+     state (`RECORDER`, `SESSION_STORE`, `SESSION_INFERER`,
+     `INFER_ENV_CHECKED`, `AIMUX_SESSION_INFER`, `struct TraceLayer`), and
+     `aimux-provider/src` contains no `fn wrap_model` hook.
 """
 
 from __future__ import annotations
@@ -51,6 +55,11 @@ FORBIDDEN_TOKIO_FEATURES = frozenset(
 ALLOWED_PROVIDER_UTILS_INTERNAL_DEPS = frozenset({"aimux-provider"})
 
 AIMUX_CORE_REF_RE = re.compile(r"\baimux[-_]core\b")
+DEVTOOLS_GLOBAL_RE = re.compile(
+    r"\b(RECORDER|SESSION_STORE|SESSION_INFERER|INFER_ENV_CHECKED|AIMUX_SESSION_INFER)\b"
+    r"|\bstruct\s+TraceLayer\b"
+)
+WRAP_MODEL_RE = re.compile(r"\bfn\s+wrap_model\b")
 
 # Historical / provenance records and this gate's own implementation/tests that
 # legitimately mention the pre-C7 crate name.
@@ -365,6 +374,47 @@ def check_no_aimux_core_refs(repo_root: Path) -> list[str]:
     return errors
 
 
+def check_no_devtools_globals_or_wrap_model(repo_root: Path) -> list[str]:
+    """Reject retired devtools globals / TraceLayer in `aimux/src` and `wrap_model` in `aimux-provider/src` (RFC-0051 C5b)."""
+    errors: list[str] = []
+
+    aimux_src = repo_root / "aimux" / "src"
+    if not aimux_src.exists():
+        errors.append(f"missing {aimux_src}")
+    else:
+        for path in sorted(aimux_src.rglob("*.rs")):
+            if "tests" in path.relative_to(aimux_src).parts:
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            raw_lines = path.read_text(encoding="utf-8").splitlines()
+            for lineno, raw_line in enumerate(raw_lines, 1):
+                code = raw_line.split("//", 1)[0]
+                match = DEVTOOLS_GLOBAL_RE.search(code)
+                if match:
+                    errors.append(
+                        f"{rel}:{lineno}: RFC-0051 C5b violation: forbidden devtools global or TraceLayer `{match.group(0)}` ({raw_line.strip()})"
+                    )
+
+    provider_src = repo_root / "aimux-provider" / "src"
+    if not provider_src.exists():
+        errors.append(f"missing {provider_src}")
+    else:
+        for path in sorted(provider_src.rglob("*.rs")):
+            if "tests" in path.relative_to(provider_src).parts:
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            raw_lines = path.read_text(encoding="utf-8").splitlines()
+            for lineno, raw_line in enumerate(raw_lines, 1):
+                code = raw_line.split("//", 1)[0]
+                match = WRAP_MODEL_RE.search(code)
+                if match:
+                    errors.append(
+                        f"{rel}:{lineno}: RFC-0051 C5b violation: forbidden `wrap_model` hook ({raw_line.strip()})"
+                    )
+
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
@@ -375,6 +425,7 @@ def main(argv: list[str] | None = None) -> int:
         check_metadata(metadata)
         + check_no_aimux_reexports(args.repo_root)
         + check_no_aimux_core_refs(args.repo_root)
+        + check_no_devtools_globals_or_wrap_model(args.repo_root)
     )
     if errors:
         for err in errors:

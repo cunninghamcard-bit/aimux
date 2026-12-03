@@ -537,19 +537,23 @@ impl Drop for CallGuard {
 ### 5.1 `Devtools` 单一协调入口（零全局状态）
 
 ```rust
-// 最终路径: aimux-devtools/src/lib.rs（C5b 暂置于 aimux-core/src/devtools.rs）
+// 最终路径: aimux-devtools/src/lib.rs（C5b 暂置于 aimux/src/devtools.rs）
+#[derive(Clone, Default)]
+pub struct ActiveSessions(Arc<Mutex<HashMap<String, String>>>);
+
 pub struct SessionTracker { /* Arc<SessionStore> + Mutex<SessionInferer> (infer 默认 false) */ }
 
 pub struct Devtools {
     recorder: Option<Arc<dyn Recorder>>,
     session: Option<Arc<SessionTracker>>,
     /// 在途 `call_id -> resolved_session_id`，供 `TraceMiddleware` 关联推断会话。
+    /// 封装锁与毒锁恢复，避免外部直接持锁跨 `.await`；`insert`/`remove` 保持 `pub(crate)`。
     /// 契约：在 `on_transport_closed(call_id)` 同步删除（含 panic unwind），进程内零泄漏。
-    active_sessions: Arc<Mutex<HashMap<String, String>>>,
+    active_sessions: ActiveSessions,
 }
 
 impl Devtools {
-    pub fn builder() -> DevtoolsBuilder;
+    pub fn builder() -> DevtoolsBuilder; // 含 active_sessions(ActiveSessions) 绑定外部共享表
     /// 返回单个 `Arc<dyn CallObserver>`：
     /// - `fetch_observer()` 返回 `Recorder` 的可复用 `Arc<dyn FetchObserver>`；
     /// - `on_call_input` 中对 `CallInput::LanguageModel { options, settings }` 直接读取
@@ -561,8 +565,11 @@ impl Devtools {
     ///   再通知 `Recorder` 终结。
     pub fn observer(&self) -> Arc<dyn CallObserver>;
     pub async fn scope<F: Future>(&self, future: F) -> F::Output;
-    pub fn active_sessions(&self) -> Arc<Mutex<HashMap<String, String>>>;
+    pub fn active_sessions(&self) -> ActiveSessions;
     pub fn trace_middleware(&self, options: TraceOptions) -> Arc<dyn LanguageModelMiddleware>;
+    /// 同步刷盘底层录制器；不提供消费型 `close(self)`，最终落盘与后台写线程 join 由最后一份 `Arc<dyn Recorder>` 的 `Drop` 决定。
+    pub fn flush(&self);
+    pub fn try_flush(&self) -> Result<(), RecordingError>;
 }
 ```
 
@@ -595,7 +602,7 @@ impl TraceMiddleware {
     pub fn new(options: TraceOptions) -> Self;
     /// 关联 `Devtools` / `OwnerDevtools` 的在途 `active_sessions` 表，使推断会话写入 `TraceRecord`。
     #[must_use]
-    pub fn with_active_sessions(self, active_sessions: Arc<Mutex<HashMap<String, String>>>) -> Self;
+    pub fn with_active_sessions(self, active_sessions: ActiveSessions) -> Self;
 }
 
 #[async_trait]
@@ -686,7 +693,7 @@ impl LanguageModelMiddleware for TraceMiddleware {
    - 未引入 `aimux-devtools` 时直接调 `aimux::generate_text` / `stream_text` / `decide` → `CallScope::current()` 为 `None`，无输入序列化、无每交换体拷贝、不包裹 `Observed*Stream`。
    - 引入 `aimux-devtools` 时用 `devtools.scope(generate_text(...)).await`；多测试并发各自建独立 `Devtools`，消除 `#[serial]`。
 2. **`aimux-ops`（服务 C / Go / Java / Kotlin / Swift / Flutter / Node / Python）**：
-   - 在 `aimux-ops` 内新增按 `Owner` 索引的附加表 `OwnerDevtools { recorder: Option<Arc<RecorderHandle>>, session: Option<Arc<SessionTracker>>, active_sessions: Arc<Mutex<HashMap<String, String>>> }`，并在 `HandleRegistry::release_owner(owner)`（`aimux-ops/src/handle.rs:214`）同步移除该 `owner` 条目。
+   - 在 `aimux-ops` 内新增按 `Owner` 索引的附加表 `OwnerDevtools { recorder: Option<Arc<RecorderHandle>>, session: Option<Arc<SessionTracker>>, active_sessions: ActiveSessions }`，并在 `HandleRegistry::release_owner(owner)`（`aimux-ops/src/handle.rs:214`）同步移除该 `owner` 条目。
    - `sessionStore.create { infer }`（`ops/session.rs:134`）创建持有独立 `(SessionStore, infer: bool)` 的 `SessionTracker` 句柄（不再写全局 `SESSION_INFERER`）；`sessionStore.attach` 与 `recorder.attach` / `recorder.stop` 仅更新 `ctx.owner` 槽位（`stop` 仍用 `Arc::ptr_eq` 仅卸下自身）。
    - `ops/text.rs`、`ops/decision.rs`、`ops/modalities.rs` 调用 `aimux` 前统一执行：从 `ctx.owner` 取 `OwnerDevtools` 构建 `CallScope`；若目标句柄在 `Metadata::Sources`（`ops/registry.rs:412`）仅有唯一 `ModelRef`（`:233`），转换为 `CallTargetRef` 附加到 `CallScope`（多来源如 `wrap`/`router` 时缺省，符合 RFC-0048 §7）。
    - `middleware.create { kind: "trace" }`（`ops/handles.rs:178-240`）构造 `TraceMiddleware::new(opts).with_active_sessions(owner_devtools.active_sessions())`：即使 `middleware.create` 早于 `sessionStore.attach` 调用，两者仍共享同一个 per-`Owner` `active_sessions` 句柄，保证推断出的 `session_id` 写入 `TraceRecord`。

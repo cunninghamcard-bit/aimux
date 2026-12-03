@@ -10,7 +10,7 @@ use bytes::Bytes;
 use futures::{StreamExt, future::BoxFuture, stream};
 use http::{HeaderMap, Method, StatusCode};
 use indexmap::IndexMap;
-use serial_test::{parallel, serial};
+use serial_test::parallel;
 
 use aimux::decide::{DecideOptions, decide};
 use aimux::embed::embed;
@@ -30,7 +30,6 @@ use aimux::observation::{
 };
 use aimux::openai_output::OpenAiStreamOptions;
 use aimux::parse_tool_call::ToolCallRepair;
-use aimux::recording::{RingRecorder, init_recording};
 use aimux::rerank::rerank;
 use aimux::router::{FallbackPolicy, RouterConfig, RouterModel, RuleRouter};
 use aimux::search::search;
@@ -2731,49 +2730,4 @@ async fn prepare_retry_auxiliary_composite_preabort_and_generate_video_exchange_
             assert!(idx < pos_close, "H1 violated on fail-fast video batch");
         }
     }
-}
-
-#[tokio::test]
-#[serial]
-async fn legacy_init_recording_coexists_with_call_scope_and_is_silenced_by_call_scope_none() {
-    struct ResetGuard;
-    impl Drop for ResetGuard {
-        fn drop(&mut self) {
-            init_recording(None);
-        }
-    }
-    let _reset = ResetGuard;
-
-    let ring = Arc::new(RingRecorder::new());
-    init_recording(Some(ring.clone()));
-
-    let mut lm = MockLanguageModel::simple("mock.lm", "m-legacy");
-    lm.do_http = true;
-    let obs = RecordingCallObserver::new();
-    CallScope::new(vec![obs.clone() as Arc<dyn CallObserver>])
-        .scope(generate_text(&lm, "both", GenerateTextOptions::default()))
-        .await
-        .unwrap();
-    assert_eq!(ring.completed().len(), 1);
-    assert_eq!(
-        obs.events()
-            .iter()
-            .filter(|e| matches!(e, ObsEvent::TransportClosed { .. }))
-            .count(),
-        1
-    );
-
-    CallScope::none()
-        .scope(generate_text(
-            &lm,
-            "silenced",
-            GenerateTextOptions::default(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(
-        ring.completed().len(),
-        1,
-        "CallScope::none() must silence legacy recorder in C5a"
-    );
 }

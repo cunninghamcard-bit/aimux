@@ -240,7 +240,7 @@ trace、日志和 telemetry 怎么统一（倾向 Rig 的 span 方案）单独�
 
 1. 传输层由本文定：Fetch 观察点和 `DiagnosticScope`（上表第一行，C3）。录制、#270 的传输回放都建在它上面。
 2. 调用层（模型调用开始与结束、session 归组、缓存审计）不再由 core 直接调用，最终落在 `aimux-devtools`（§3.1、上表）。它们接到调用上的方式由后续 RFC 定，本文不先造一套之后要换掉的调用层事件接口（对齐文档 D31 不留过渡代码）。
-3. 因此 C5、C6 中“session、trace 搬进 devtools”这部分等后续 RFC 定稿再做；C1–C4、C7 不受影响。
+3. 因此 C5、C6 中“session、trace 搬进 devtools”这部分等后续 RFC 定稿再做；C1–C4、C7 不受影响。（修订：后续 RFC 已定稿为 [RFC-0051](0051-call-observation-and-devtools.md)；C5a 已落地 `CallObserver`/`CallScope`/`DiagnosticScope` 全模态观测原语，C5b 已落地 `aimux::devtools` / `TraceMiddleware`、移除 4 个进程全局量与 `LanguageModelMiddleware::wrap_model` 并关闭 `aimux-ops` Gap G-a；C6a 负责拆出独立 `aimux-devtools` crate 与迁出 `logging` subscriber。）
 
 ### 4.2 `DiagnosticScope` 的内容
 
