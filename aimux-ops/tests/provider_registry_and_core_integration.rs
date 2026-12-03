@@ -27,8 +27,6 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const OPENAI_TEXT_JSON: &str =
-    include_str!("../../aimux-providers/src/openai/tests/chat/fixtures/openai-text.json");
 const PNG_BASE64_PREFIX: &str = "iVBORw0KGgoAAAANSUhEUgAA";
 
 #[test]
@@ -225,8 +223,42 @@ async fn generate_retains_raw_usage_and_request_when_response_body_is_omitted() 
         }
     }
 
-    let mut response: Value = serde_json::from_str(OPENAI_TEXT_JSON).unwrap();
-    response["usage"]["extension"] = json!({"counter": 19, "missing": null});
+    let response = json!({
+        "id": "chatcmpl-test-body-retention",
+        "object": "chat.completion",
+        "created": 1_770_933_883,
+        "model": "gpt-4o",
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": "Hello",
+                "refusal": null,
+                "annotations": []
+            },
+            "logprobs": null,
+            "finish_reason": "stop"
+        }],
+        "usage": {
+            "prompt_tokens": 16,
+            "completion_tokens": 3,
+            "total_tokens": 19,
+            "prompt_tokens_details": {
+                "cached_tokens": 0,
+                "audio_tokens": 0
+            },
+            "completion_tokens_details": {
+                "reasoning_tokens": 0,
+                "audio_tokens": 0,
+                "accepted_prediction_tokens": 0,
+                "rejected_prediction_tokens": 0
+            },
+            "extension": {
+                "counter": 19,
+                "missing": null
+            }
+        }
+    });
     for response_body in [None, Some(true), Some(false)] {
         let retained = response_body.unwrap_or(false);
         let mock = MockFetch::new(vec![Canned::json(&response)]);

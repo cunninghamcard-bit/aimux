@@ -1001,11 +1001,11 @@ async fn kv_cache_tokens_preserved_with_cache_write() {
     assert_eq!(completion.usage.prompt_tokens, 100);
 }
 
-/// Upstream: @ai-sdk/openai 4.0.83 src/responses/openai-responses-language-model.ts:324
-/// and :1062-1080 write Azure's responses logprobs under `azure`, the
-/// provider's own key, one token list per text part. The OpenAI wire output
-/// reads them from there and gives the Chat Completions logprobs object: one
-/// `content` list, and `bytes: null` where the token carries none.
+// Source: @ai-sdk/openai 4.0.83 src/responses/openai-responses-language-model.ts:324
+// and :1062-1080 write Azure's responses logprobs under `azure`, the
+// provider's own key, one token list per text part. The OpenAI wire output
+// reads them from there and gives the Chat Completions logprobs object: one
+// `content` list, and `bytes: null` where the token carries none.
 #[tokio::test]
 async fn responses_logprobs_reach_the_openai_output_under_the_azure_key() {
     use aimux_provider::language_model::LanguageModel;

@@ -75,7 +75,7 @@ def _is_internal_crate(name: str, workspace_names: set[str]) -> bool:
 
 def load_cargo_metadata(repo_root: Path) -> dict[str, Any]:
     result = subprocess.run(
-        ["cargo", "metadata", "--format-version", "1", "--locked"],
+        ["cargo", "metadata", "--format-version", "1", "--all-features", "--locked"],
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -84,7 +84,7 @@ def load_cargo_metadata(repo_root: Path) -> dict[str, Any]:
     if result.returncode != 0:
         # Fallback without --locked if lockfile is being updated locally
         result = subprocess.run(
-            ["cargo", "metadata", "--format-version", "1"],
+            ["cargo", "metadata", "--format-version", "1", "--all-features"],
             cwd=repo_root,
             capture_output=True,
             text=True,

@@ -38,9 +38,6 @@ sha2 = "0.10"
 name = "type_schemas"
 required-features = ["runtime-manifest"]
 
-[lints]
-workspace = true
-
 [dev-dependencies]
 aimux-providers = { workspace = true, features = ["test-support"] }
 async-trait = { workspace = true }
@@ -53,3 +50,6 @@ serial_test = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 url = { workspace = true }
 wiremock = "0.6"
+
+[lints]
+workspace = true
