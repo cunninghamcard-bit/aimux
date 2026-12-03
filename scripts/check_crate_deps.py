@@ -34,36 +34,21 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 FORBIDDEN_TOKIO_FEATURES = frozenset(
-    {
-        "net",
-        "io-util",
-        "io-std",
-        "process",
-        "signal",
-        "fs",
-        "full",
-        "rt-multi-thread",
-    }
+    {"net", "io-util", "io-std", "process", "signal", "fs", "full", "rt-multi-thread"}
 )
-
 ALLOWED_PROVIDER_UTILS_INTERNAL_DEPS = frozenset({"aimux-provider"})
-ALLOWED_DEVTOOLS_INTERNAL_DEPS = frozenset(
-    {"aimux-provider", "aimux-provider-utils", "aimux"}
-)
-CORE_LIBRARY_CRATES = (
-    "aimux-provider",
-    "aimux-provider-utils",
-    "aimux",
-    "aimux-providers",
-)
+ALLOWED_DEVTOOLS_INTERNAL_DEPS = frozenset({"aimux-provider", "aimux-provider-utils", "aimux"})
+ALLOWED_PROVIDERS_INTERNAL_DEPS = frozenset({"aimux-provider", "aimux-provider-utils"})
+CORE_LIBRARY_CRATES = ("aimux-provider", "aimux-provider-utils", "aimux", "aimux-providers")
 # RFC-0051 C6a temporary toggle: `aimux-providers` retains `[dev-dependencies] aimux`
 # until C6b migrates the remaining non-recording provider tests and sets this to False.
 ALLOW_PROVIDERS_DEV_DEP_ON_AIMUX = True
 
+PUB_USE_STMT_RE = re.compile(r"\bpub\s+use\s+([^;]+);")
 L1_FORBIDDEN_REEXPORTS = (
-    ("aimux", r"\bpub\s+use\s+(::)?(aimux_provider|aimux_provider_utils|aimux_devtools)\b"),
-    ("aimux-devtools", r"\bpub\s+use\s+(::)?(aimux_provider|aimux_provider_utils|aimux)\b"),
-    ("aimux-providers", r"\bpub\s+use\s+(::)?(aimux_provider|aimux_provider_utils|aimux|aimux_devtools)\b"),
+    ("aimux", ("aimux_provider", "aimux_provider_utils", "aimux_devtools")),
+    ("aimux-devtools", ("aimux_provider", "aimux_provider_utils", "aimux")),
+    ("aimux-providers", ("aimux_provider", "aimux_provider_utils", "aimux", "aimux_devtools")),
 )
 
 AIMUX_CORE_REF_RE = re.compile(r"\baimux[-_]core\b")
@@ -75,34 +60,15 @@ WRAP_MODEL_RE = re.compile(r"\bfn\s+wrap_model\b")
 
 # Historical / provenance records and this gate's own implementation/tests that
 # legitimately mention the pre-C7 crate name.
-AIMUX_CORE_ALLOWLIST_FILES = frozenset(
-    {
-        "CHANGELOG.md",
-        "contract-tests/dto/sources.json",
-        "docs/upgrading-to-0.7.md",
-        "scripts/check_crate_deps.py",
-        "scripts/tests/test_check_crate_deps.py",
-    }
-)
-
-AIMUX_CORE_ALLOWLIST_PREFIXES = (
-    "rfc/",
-    "docs/quality-audit/",
-    "docs/internal/",
-    "docs/plan/",
-    "reference/",
-)
-
-_WALK_SKIP_DIRS = frozenset(
-    {
-        ".git",
-        "target",
-        "node_modules",
-        ".dart_tool",
-        "__pycache__",
-        "dist",
-    }
-)
+AIMUX_CORE_ALLOWLIST_FILES = frozenset({
+    "CHANGELOG.md",
+    "contract-tests/dto/sources.json",
+    "docs/upgrading-to-0.7.md",
+    "scripts/check_crate_deps.py",
+    "scripts/tests/test_check_crate_deps.py",
+})
+AIMUX_CORE_ALLOWLIST_PREFIXES = ("rfc/", "docs/quality-audit/", "docs/internal/", "docs/plan/", "reference/")
+_WALK_SKIP_DIRS = frozenset({".git", "target", "node_modules", ".dart_tool", "__pycache__", "dist"})
 
 
 def _is_internal_crate(name: str, workspace_names: set[str]) -> bool:
@@ -199,6 +165,31 @@ def _requested_tokio_features(
     return hits
 
 
+def _check_internal_dep_allowlist(
+    crate_name: str,
+    allowed: frozenset[str],
+    workspace_by_name: dict[str, str],
+    workspace_names: set[str],
+    pkg_by_id: dict[str, dict[str, Any]],
+    node_by_id: dict[str, dict[str, Any]],
+) -> list[str]:
+    if crate_name not in workspace_by_name:
+        return [f"workspace member `{crate_name}` not found in cargo metadata"]
+    crate_id = workspace_by_name[crate_name]
+    errors: list[str] = []
+    for dep in pkg_by_id[crate_id].get("dependencies", []):
+        dep_name, kind = dep["name"], dep.get("kind") or "normal"
+        if dep_name == crate_name and kind == "dev":
+            continue
+        if _is_internal_crate(dep_name, workspace_names) and dep_name not in allowed:
+            errors.append(f"{crate_name} must not depend on internal crate `{dep_name}` ({kind} dependency)")
+    for pid in sorted(_transitive_closure(crate_id, node_by_id, include_dev=True)):
+        name = pkg_by_id[pid]["name"]
+        if _is_internal_crate(name, workspace_names) and name not in allowed:
+            errors.append(f"{crate_name} transitive dependency graph includes forbidden internal crate `{name}`")
+    return errors
+
+
 def check_metadata(metadata: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     pkg_by_id, node_by_id, workspace_by_name = _index_metadata(metadata)
@@ -252,31 +243,17 @@ def check_metadata(metadata: dict[str, Any]) -> list[str]:
             f"aimux-provider dependency `{requester}` enables forbidden tokio features: {', '.join(feats)}"
         )
 
-    # 4. aimux-provider-utils may only depend on aimux-provider, never on
-    #    aimux or higher workspace crates.
-    if "aimux-provider-utils" not in workspace_by_name:
-        errors.append("workspace member `aimux-provider-utils` not found in cargo metadata")
-    else:
-        utils_id = workspace_by_name["aimux-provider-utils"]
-        utils_pkg = pkg_by_id[utils_id]
-        for dep in utils_pkg.get("dependencies", []):
-            dep_name = dep["name"]
-            if _is_internal_crate(dep_name, workspace_names) and (
-                dep_name not in ALLOWED_PROVIDER_UTILS_INTERNAL_DEPS
-            ):
-                kind = dep.get("kind") or "normal"
-                errors.append(
-                    f"aimux-provider-utils must not depend on internal crate `{dep_name}` ({kind} dependency)"
-                )
-        utils_closure = _transitive_closure(utils_id, node_by_id, include_dev=True)
-        for pid in sorted(utils_closure):
-            name = pkg_by_id[pid]["name"]
-            if _is_internal_crate(name, workspace_names) and (
-                name not in ALLOWED_PROVIDER_UTILS_INTERNAL_DEPS
-            ):
-                errors.append(
-                    f"aimux-provider-utils transitive dependency graph includes forbidden internal crate `{name}`"
-                )
+    # 4. aimux-provider-utils: internal deps restricted to ALLOWED_PROVIDER_UTILS_INTERNAL_DEPS.
+    errors.extend(
+        _check_internal_dep_allowlist(
+            "aimux-provider-utils",
+            ALLOWED_PROVIDER_UTILS_INTERNAL_DEPS,
+            workspace_by_name,
+            workspace_names,
+            pkg_by_id,
+            node_by_id,
+        )
+    )
 
     # 5 & 7. aimux: no direct aimux-providers/reqwest, no non-dev tokio/net, no aimux-devtools.
     if "aimux" not in workspace_by_name:
@@ -295,39 +272,41 @@ def check_metadata(metadata: dict[str, Any]) -> list[str]:
                 errors.append("aimux transitive dependency graph must not include `aimux-devtools`")
 
     # 8. aimux-devtools: internal deps restricted to ALLOWED_DEVTOOLS_INTERNAL_DEPS.
-    if "aimux-devtools" not in workspace_by_name:
-        errors.append("workspace member `aimux-devtools` not found in cargo metadata")
-    else:
-        devtools_id = workspace_by_name["aimux-devtools"]
-        for dep in pkg_by_id[devtools_id].get("dependencies", []):
-            dep_name = dep["name"]
-            if _is_internal_crate(dep_name, workspace_names) and dep_name not in ALLOWED_DEVTOOLS_INTERNAL_DEPS:
-                kind = dep.get("kind") or "normal"
-                errors.append(f"aimux-devtools must not depend on internal crate `{dep_name}` ({kind} dependency)")
-        for pid in sorted(_transitive_closure(devtools_id, node_by_id, include_dev=True)):
-            name = pkg_by_id[pid]["name"]
-            if _is_internal_crate(name, workspace_names) and name not in ALLOWED_DEVTOOLS_INTERNAL_DEPS:
-                errors.append(f"aimux-devtools transitive dependency graph includes forbidden internal crate `{name}`")
+    errors.extend(
+        _check_internal_dep_allowlist(
+            "aimux-devtools",
+            ALLOWED_DEVTOOLS_INTERNAL_DEPS,
+            workspace_by_name,
+            workspace_names,
+            pkg_by_id,
+            node_by_id,
+        )
+    )
 
-    # 9. aimux-providers: zero aimux-devtools (all kinds), zero non-dev aimux (tightens in C6b).
+    # 9. aimux-providers: internal deps restricted to ALLOWED_PROVIDERS_INTERNAL_DEPS
+    #    (plus temporary dev-only `aimux` while ALLOW_PROVIDERS_DEV_DEP_ON_AIMUX is True).
     if "aimux-providers" not in workspace_by_name:
         errors.append("workspace member `aimux-providers` not found in cargo metadata")
     else:
         providers_id = workspace_by_name["aimux-providers"]
         for dep in pkg_by_id[providers_id].get("dependencies", []):
             dep_name, kind = dep["name"], dep.get("kind") or "normal"
-            if dep_name == "aimux-devtools":
-                errors.append(f"aimux-providers must not depend on `aimux-devtools` ({kind} dependency)")
-            if dep_name == "aimux" and (not ALLOW_PROVIDERS_DEV_DEP_ON_AIMUX or kind != "dev"):
-                errors.append(f"aimux-providers must not depend on `aimux` ({kind} dependency)")
+            if dep_name == "aimux-providers" and kind == "dev":
+                continue
+            if not _is_internal_crate(dep_name, workspace_names) or dep_name in ALLOWED_PROVIDERS_INTERNAL_DEPS:
+                continue
+            if dep_name == "aimux" and ALLOW_PROVIDERS_DEV_DEP_ON_AIMUX and kind == "dev":
+                continue
+            errors.append(f"aimux-providers must not depend on `{dep_name}` ({kind} dependency)")
+        for pid in sorted(_transitive_closure(providers_id, node_by_id, include_dev=False)):
+            name = pkg_by_id[pid]["name"]
+            if _is_internal_crate(name, workspace_names) and name not in ALLOWED_PROVIDERS_INTERNAL_DEPS:
+                errors.append(f"aimux-providers non-dev transitive dependency graph must not include `{name}`")
+        allowed_all = ALLOWED_PROVIDERS_INTERNAL_DEPS | ({"aimux"} if ALLOW_PROVIDERS_DEV_DEP_ON_AIMUX else set())
         for pid in sorted(_transitive_closure(providers_id, node_by_id, include_dev=True)):
-            if pkg_by_id[pid]["name"] == "aimux-devtools":
-                errors.append("aimux-providers transitive dependency graph must not include `aimux-devtools`")
-        include_dev_aimux = not ALLOW_PROVIDERS_DEV_DEP_ON_AIMUX
-        for pid in sorted(_transitive_closure(providers_id, node_by_id, include_dev=include_dev_aimux)):
-            if pkg_by_id[pid]["name"] == "aimux":
-                scope = "all" if include_dev_aimux else "non-dev"
-                errors.append(f"aimux-providers {scope} transitive dependency graph must not include `aimux`")
+            name = pkg_by_id[pid]["name"]
+            if _is_internal_crate(name, workspace_names) and name not in allowed_all:
+                errors.append(f"aimux-providers transitive dependency graph must not include `{name}`")
 
     # 10. All 4 core library crates exclude `tracing-subscriber` across all dep kinds.
     for crate_name in CORE_LIBRARY_CRATES:
@@ -348,23 +327,25 @@ def check_metadata(metadata: dict[str, Any]) -> list[str]:
 def check_no_aimux_reexports(repo_root: Path) -> list[str]:
     """Rule 6 + Rule 11: L1 no-reexport across aimux, aimux-devtools, aimux-providers."""
     errors: list[str] = []
-    for crate_dir, pattern in L1_FORBIDDEN_REEXPORTS:
+    for crate_dir, forbidden_crates in L1_FORBIDDEN_REEXPORTS:
         src_dir = repo_root / crate_dir / "src"
         if not src_dir.exists():
             errors.append(f"missing {src_dir}")
             continue
-        reexport_re = re.compile(pattern)
+        crate_alt = "|".join(re.escape(c) for c in forbidden_crates)
+        target_re = re.compile(rf"(?:^|[\s,{{])(?:::|self::)?({crate_alt})(?::|\s+as\b|\s*[,}}]|$)")
         for path in sorted(src_dir.rglob("*.rs")):
             if "tests" in path.relative_to(src_dir).parts:
                 continue
             rel = path.relative_to(repo_root).as_posix()
             raw_lines = path.read_text(encoding="utf-8").splitlines()
             stripped = "\n".join(line.split("//", 1)[0] for line in raw_lines)
-            for match in reexport_re.finditer(stripped):
-                lineno = stripped.count("\n", 0, match.start()) + 1
-                errors.append(
-                    f"{rel}:{lineno}: L1 violation: compatibility re-export of another crate ({raw_lines[lineno - 1].strip()})"
-                )
+            for stmt in PUB_USE_STMT_RE.finditer(stripped):
+                if target_re.search(stmt.group(1)):
+                    lineno = stripped.count("\n", 0, stmt.start()) + 1
+                    errors.append(
+                        f"{rel}:{lineno}: L1 violation: compatibility re-export of another crate ({raw_lines[lineno - 1].strip()})"
+                    )
     return errors
 
 

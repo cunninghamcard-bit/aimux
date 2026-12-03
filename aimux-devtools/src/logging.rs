@@ -1,20 +1,27 @@
-//! Unified logging (RFC-0014): connect the declared-but-unused `tracing` dep.
+//! Unified logging subscriber initialization (RFC-0014 / RFC-0051).
 //!
-//! aimux is a **library**, never a binary — so it never auto-initializes a
-//! global subscriber on its own (that would fight consumers who bring their
-//! own). Two explicit entry points exist:
+//! As a library crate, `aimux-devtools` never auto-initializes a global
+//! subscriber on its own (that would conflict with Rust hosts that install
+//! their own subscriber). Core library crates (`aimux-provider`,
+//! `aimux-provider-utils`, `aimux`, `aimux-providers`) emit `tracing` events
+//! only and have zero `tracing-subscriber` dependency.
 //!
-//! - **env auto-init** (`AIMUX_LOG` / `AIMUX_LOG_LEVEL`): lazily registers a
-//!   `fmt` subscriber on first HTTP call **only if** no global subscriber is
-//!   registered yet. Zero-friction for FFI/binding users: set an env var and
-//!   logs appear.
-//! - **programmatic API** (`init_logging`): idempotent (`Once`-guarded), used
-//!   by Rust consumers and the shared `runtime.configure` operation.
+//! Two explicit entry points exist in this module:
+//!
+//! - **programmatic API** (`init_logging` / `configure_logging`): idempotent
+//!   (`Once`-guarded), used by Rust hosts and `aimux-ops`'s `runtime.configure`
+//!   operation.
+//! - **env auto-init** (`auto_init_from_env` for `AIMUX_LOG` / `AIMUX_LOG_LEVEL`):
+//!   explicitly invoked by `aimux-ops` dispatch (for validated non-`runtime.*`
+//!   ops) and by the `aimux-cli`, `aimux-web`, and `aimux-replay` binaries.
+//!   Registers a stderr `fmt` subscriber only when an `AIMUX_LOG*` env var is
+//!   present and no global subscriber is registered yet.
 //!
 //! Privacy rules (§4.3): header *values*, URL query strings, and request/
 //! response bodies are **never** logged by default. Bodies only appear when
 //! `AIMUX_LOG_BODY=1` **and** the level is `trace`, truncated to 4KB with
-//! auth-looking JSON fields redacted.
+//! auth-looking JSON fields redacted (implemented in
+//! `aimux_provider_utils::redaction`).
 
 use std::io::Write;
 use std::sync::{Once, OnceLock};

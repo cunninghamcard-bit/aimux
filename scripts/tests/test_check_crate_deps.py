@@ -251,7 +251,9 @@ class CheckCrateDepsTests(unittest.TestCase):
                 "pub use ::aimux_provider::types;\n"
                 "pub use\n"
                 "    aimux_provider_utils::message;\n"
-                "pub use aimux_devtools::devtools;\n",
+                "pub use aimux_devtools::devtools;\n"
+                "pub use {aimux_provider::options};\n"
+                "pub use self::aimux_provider_utils as pu;\n",
                 encoding="utf-8",
             )
             (root / "aimux-devtools/src/lib.rs").write_text(
@@ -266,7 +268,7 @@ class CheckCrateDepsTests(unittest.TestCase):
                 encoding="utf-8",
             )
             errors = check_crate_deps.check_no_aimux_reexports(root)
-            self.assertEqual(len(errors), 9, errors)
+            self.assertEqual(len(errors), 11, errors)
 
     def test_rejects_provider_utils_depending_on_aimux(self) -> None:
         meta = _make_metadata(
@@ -500,7 +502,10 @@ class CheckCrateDepsTests(unittest.TestCase):
         )
 
         dev_aimux = _make_metadata(
-            providers_deps=[{"name": "aimux", "kind": "dev", "features": []}],
+            providers_deps=[
+                {"name": "aimux-providers", "kind": "dev", "features": ["test-support"]},
+                {"name": "aimux", "kind": "dev", "features": []},
+            ],
             providers_resolve_deps=[{"pkg": "aimux 0.7.0", "dep_kinds": [{"kind": "dev"}]}],
         )
         self.assertEqual(check_crate_deps.check_metadata(dev_aimux), [])
@@ -510,6 +515,19 @@ class CheckCrateDepsTests(unittest.TestCase):
                 any("aimux-providers" in e and "`aimux`" in e for e in errors),
                 errors,
             )
+
+        ops_dep = _make_metadata(
+            providers_deps=[{"name": "aimux-ops", "kind": None, "features": []}],
+            providers_resolve_deps=[{"pkg": "aimux-ops 0.7.0", "dep_kinds": [{"kind": None}]}],
+            extra_packages=[{"id": "aimux-ops 0.7.0", "name": "aimux-ops", "dependencies": []}],
+            extra_nodes=[{"id": "aimux-ops 0.7.0", "deps": []}],
+        )
+        ops_dep["workspace_members"].append("aimux-ops 0.7.0")
+        errors = check_crate_deps.check_metadata(ops_dep)
+        self.assertTrue(
+            any("aimux-providers" in e and "`aimux-ops`" in e for e in errors),
+            errors,
+        )
 
     def test_rule10_rejects_tracing_subscriber_in_all_four_core_crates(self) -> None:
         ts_pkg = {"id": "tracing-subscriber 0.3.0", "name": "tracing-subscriber", "dependencies": []}

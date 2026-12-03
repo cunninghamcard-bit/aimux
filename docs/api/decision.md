@@ -409,8 +409,8 @@ TypeSafe 官方 Choice 支持 1–255 项，Score 支持 2–10 级；state 支�
 操作录制 decision。无需在调用处另存 JSON。例如 Rust：
 
 ```rust
-use aimux::devtools::Devtools;
-use aimux::recording::JsonlRecorder;
+use aimux_devtools::devtools::Devtools;
+use aimux_devtools::recording::JsonlRecorder;
 use std::sync::Arc;
 
 let devtools = Devtools::builder()

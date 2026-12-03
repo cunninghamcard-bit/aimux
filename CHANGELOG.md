@@ -9,18 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Added the `aimux-devtools` workspace crate containing `devtools`, `recording`,
-  `replay` (including `rebuild_provider` and `rebuild_decision_provider`),
-  `session`, `trace`, and `logging` (`init_logging`, `configure_logging`,
-  `auto_init_from_env`, `logging_initialized`, `requested_logging_level`,
-  `LoggingFrozen`), with a dedicated `crate_devtools` budget rule in
-  `quality/size-budgets.json` and Rules 7–11 in `scripts/check_crate_deps.py`
-  (RFC-0051 / RFC-0044 C6a).
-- Added `aimux::devtools` (`Devtools`, `DevtoolsBuilder`, `SessionTracker`,
-  `RecorderObserver`, `ActiveSessions`) and `aimux::trace::TraceMiddleware`
-  (`TraceOptions`, `DefaultSession`) as explicit, zero-global observation,
-  recording, session-grouping, and cache-tracing entrypoints (RFC-0051 /
-  RFC-0044 C5b).
+- Added the `aimux-devtools` workspace crate containing `devtools`
+  (`Devtools`, `DevtoolsBuilder`, `SessionTracker`, `RecorderObserver`,
+  `ActiveSessions`), `recording`, `replay` (including `rebuild_provider` and
+  `rebuild_decision_provider`), `session`, `trace` (`TraceMiddleware`,
+  `TraceOptions`, `DefaultSession`), and `logging` (`init_logging`,
+  `configure_logging`, `auto_init_from_env`, `logging_initialized`,
+  `requested_logging_level`, `LoggingFrozen`), with a dedicated
+  `crate_devtools` budget rule in `quality/size-budgets.json` and Rules 7–11 in
+  `scripts/check_crate_deps.py` (RFC-0051 / RFC-0044 C5b + C6a).
 - Added per-`Owner` `OwnerDevtools` in `aimux-ops` on `HandleRegistry`, closing
   RFC-0039 Gap G-a with owner-isolated recorder, session-store, and inference
   capture, shared `ActiveSessions` wiring for `middleware.create { kind: "trace" }`,
@@ -81,7 +78,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `aimux-provider-utils` into `aimux-devtools::logging`, removed
   `aimux_providers::{replay, rebuild_provider, rebuild_decision_provider, init_logging}`,
   and removed `aimux::generate::provider_response_body_preference` with no
-  compatibility re-exports (RFC-0051 / RFC-0044 C6a).
+  compatibility re-exports (RFC-0051 / RFC-0044 C6a). `schema/manifest.json`
+  and generated binding `TYPE_SCHEMA_HASHES` update the 7 moved devtools type
+  IDs (`Recording`, `TraceRecord`, `SessionChainView`, `[SessionCall]`,
+  `[SessionView]`, `[SessionStepStat]`, `[TraceStats]`) from `aimux::*` to
+  `aimux_devtools::*` (updating `MANIFEST_DIGEST` while keeping all JSON
+  schemas, wire payloads, and binding DTO codecs unchanged; bindings must pair
+  with the matching native library build, same as C7).
 - Removed process-wide recording/session globals (`RECORDER`, `SESSION_STORE`,
   `SESSION_INFERER`, `INFER_ENV_CHECKED`, `AIMUX_SESSION_INFER`), global helpers
   (`recording::{init_recording, detach_recording_if, recorder, attach_legacy_recorder, RecordingOutcomeStream, StreamOutcome, RecordingStreamPart}`,
@@ -89,9 +92,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `aimux::prelude` session re-exports), `aimux::trace::TraceLayer`, and
   `aimux_provider::LanguageModelMiddleware::wrap_model` with no compatibility
   re-exports (RFC-0051 / RFC-0044 C5b). Pure Rust callers should use
-  `aimux::devtools::{Devtools, SessionTracker}` with `Devtools::scope(...)` and
-  `aimux::trace::TraceMiddleware` with `wrap_language_model`; `aimux-ops` and
-  all 7 language bindings keep wire and DTO compatibility unchanged.
+  `aimux_devtools::devtools::{Devtools, SessionTracker}` with `Devtools::scope(...)` and
+  `aimux_devtools::trace::TraceMiddleware` with `wrap_language_model`; `aimux-ops` and
+  all 7 language bindings keep wire and DTO schemas unchanged (subject to the
+  7 moved devtools type IDs in `TYPE_SCHEMA_HASHES` noted above).
 - Renamed the `aimux-core` crate and workspace directory to `aimux` with no
   compatibility re-export facade (RFC-0044 L1 / C7, #328). Consumers importing
   `aimux-core` / `aimux_core::*` should switch to `aimux` / `aimux::*`.
